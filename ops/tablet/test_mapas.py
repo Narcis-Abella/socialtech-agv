@@ -1,0 +1,81 @@
+"""Checks of mapas (the tablet server's view of ~/maps): no ROS, no board. pytest ops/tablet/test_mapas.py"""
+import struct
+import zlib
+
+import pytest
+
+import mapas
+
+YAML = ("image: map.pgm\nmode: trinary\nresolution: 0.05\norigin: [-12.3, -4.5, 0.0]\nnegate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.196\n"
+        "# T_map_world (row-major; p_map = T p_ply):\n# [1.0, 0.0, 0.0, 0.1]\n# [0.0, 1.0, 0.0, 0.2]\n# [0.0, 0.0, 1.0, 0.0]\n# [0.0, 0.0, 0.0, 1.0]\n")
+
+
+def pgm(w, h, fill=205):
+    return b"P5\n%d %d\n255\n" % (w, h) + bytes([fill]) * (w * h)
+
+
+def make_map(root, name, w=4, h=3):
+    d = root / name
+    d.mkdir(parents=True)
+    (d / "map.yaml").write_text(YAML)
+    (d / "map.pgm").write_bytes(pgm(w, h))
+    return d
+
+
+def test_listar_ignora_carpetas_sin_pgm(tmp_path):
+    make_map(tmp_path, "Planta 0")
+    (tmp_path / "a medias").mkdir()
+    (tmp_path / "a medias" / "map.yaml").write_text(YAML)
+    (tmp_path / ".borrado-viejo-20261101-100000").mkdir()
+    out = mapas.listar(tmp_path)
+    assert [m["nombre"] for m in out] == ["Planta 0"]
+    m = out[0]
+    assert (m["ancho"], m["alto"], m["resolucion"], m["origen"]) == (4, 3, 0.05, [-12.3, -4.5])
+    assert len(m["fecha"]) == 10 and m["fecha"][4] == "-"
+    assert m["lugares"] == []
+
+
+def test_leer_yaml_con_bloque_t_map_world(tmp_path):
+    p = tmp_path / "map.yaml"
+    p.write_text(YAML)
+    assert mapas.leer_yaml(p) == {"resolucion": 0.05, "origen": [-12.3, -4.5], "imagen": "map.pgm"}
+
+
+def test_pgm_con_comentario_en_la_cabecera():
+    raw = b"P5\n# made by hand\n2 2\n255\n" + bytes([0, 100, 205, 254])
+    assert mapas.leer_pgm(raw) == (2, 2, bytes([0, 100, 205, 254]))
+
+
+def test_pgm_a_png_cabecera_y_tamano():
+    png = mapas.pgm_a_png(pgm(7, 5, fill=100))
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    length, kind = struct.unpack(">I4s", png[8:16])
+    assert kind == b"IHDR"
+    w, h, depth, colour = struct.unpack(">IIBB", png[16:26])
+    assert (w, h, depth, colour) == (7, 5, 8, 0)
+    idat = png.index(b"IDAT")
+    size = struct.unpack(">I", png[idat - 4:idat])[0]
+    rows = zlib.decompress(png[idat + 4:idat + 4 + size])
+    assert rows == (b"\x00" + bytes([100]) * 7) * 5
+
+
+def test_pgm_a_png_rechaza_lo_que_no_es_p5():
+    with pytest.raises(ValueError):
+        mapas.pgm_a_png(b"P2\n1 1\n255\n0\n")
+
+
+def test_borrar_renombra(tmp_path):
+    make_map(tmp_path, "Planta 1")
+    nueva = mapas.borrar(tmp_path, "Planta 1")
+    assert not (tmp_path / "Planta 1").exists()
+    assert nueva.parent == tmp_path and nueva.name.startswith(".borrado-Planta 1-")
+    assert (nueva / "map.pgm").exists()
+    assert mapas.listar(tmp_path) == []
+
+
+def test_borrar_no_sale_de_la_raiz(tmp_path):
+    make_map(tmp_path, "Planta 1")
+    with pytest.raises(ValueError):
+        mapas.borrar(tmp_path, "../Planta 1")
+    with pytest.raises(ValueError):
+        mapas.borrar(tmp_path, "no existe")
