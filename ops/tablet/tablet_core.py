@@ -45,6 +45,7 @@ class Tablet:
         self._t_latido = None
         self._parada_por_latido = False
         self._error = None
+        self._visto_en_marcha = False   # the bridge reported this trip under way at least once
         self._ultimo_mapa = (self.raiz / ".ultimo").read_text().strip() if (self.raiz / ".ultimo").exists() else None
 
     # ------------------------------------------------------------------ state
@@ -130,7 +131,7 @@ class Tablet:
         if sitio is None:
             raise Rechazo("Ese lugar no está en el mapa activo")
         self.enlace.enviar({"orden": "ir_a", "x": sitio["x"], "y": sitio["y"], "yaw": sitio["yaw"]})
-        self._lugar, self._pausado = lugar, False
+        self._lugar, self._pausado, self._visto_en_marcha = lugar, False, False
         self._t_latido, self._parada_por_latido = self.reloj(), False
         if self._error == ERROR_SIN_TABLET:
             self._error = None
@@ -219,6 +220,12 @@ class Tablet:
         m = self.modos.estado
         if m["modo"] == "navegar":
             self._anotar_ultimo(m["mapa"])
+        v = self._bridge().get("viaje")
+        if self._lugar is not None and not self._pausado:
+            if v is not None and v.get("estado") in EN_MARCHA:
+                self._visto_en_marcha = True
+            elif v is None and self._visto_en_marcha:
+                self._pausado = True              # cut from outside (the supervisor holding Nav2): kept, so "seguir" can take it up again
         if self._en_marcha() and not self._parada_por_latido and self._t_latido is not None and self.reloj() - self._t_latido > SIN_LATIDO_S:
             self.enlace.enviar({"orden": "parar"})
             self._parada_por_latido, self._pausado = True, True

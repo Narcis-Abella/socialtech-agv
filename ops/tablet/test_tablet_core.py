@@ -286,3 +286,14 @@ def test_mapas_msg(tmp_path):
     m = t.mapas_msg()
     assert m["tipo"] == "mapas" and [x["nombre"] for x in m["mapas"]] == ["Planta_0", "Planta_1"]
     assert [p["nombre"] for p in m["mapas"][0]["lugares"]] == ["Laboratorio", "Cafetería"]
+
+
+def test_viaje_cortado_por_el_supervisor_queda_pausado(tmp_path):
+    """The supervisor cancels the goal when the chair gets lost: the trip is kept as paused, so the tablet can offer to go on once it is localized."""
+    t, enlace, _, reloj = setup(tmp_path)
+    orden(t, "ir_a", lugar="Laboratorio")
+    en_camino(enlace)
+    run(t.tick())
+    enlace.state = {**enlace.state, "viaje": None, "ubicacion": "perdida"}
+    run(t.tick())
+    assert t.estado()["viaje"] == {"lugar": "Laboratorio", "estado": "pausado", "metros_restantes": None, "segundos_restantes": None, "ruta": []}
