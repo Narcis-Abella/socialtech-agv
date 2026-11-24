@@ -84,11 +84,39 @@ def test_arranca_navegando_con_el_ultimo_mapa(tmp_path):
         simulado.crear_mapa_demo(tmp_path)
         (tmp_path / ".ultimo").write_text("Planta_0_IQS\n")
         modos = simulado.ModosFalsos(tmp_path, reloj=lambda: 0.0)
-        await tablet_host.arranque(modos, tmp_path)
+        await tablet_host.arranque(modos, tmp_path, espera=0.05)
         assert modos.estado["modo"] == "navegar" and modos.estado["mapa"] == "Planta_0_IQS"
         modos2 = simulado.ModosFalsos(tmp_path / "vacio", reloj=lambda: 0.0)
         (tmp_path / "vacio").mkdir()
         (tmp_path / "vacio" / ".ultimo").write_text("Borrado\n")
-        await tablet_host.arranque(modos2, tmp_path / "vacio")
+        await tablet_host.arranque(modos2, tmp_path / "vacio", espera=0.05)
         assert modos2.estado["modo"] == "reposo"
+    asyncio.run(run())
+
+
+class ModosQueFallan:
+    """nav_live.sh failing the first `fallos` times as it does at boot while the Livox is still powering up (FAIL: Livox ... does not answer)."""
+
+    def __init__(self, fallos):
+        self.fallos, self.intentos = fallos, 0
+        self.estado = {"modo": "reposo", "mapa": None, "grabacion": None, "procesado": None, "error": None}
+
+    async def navegar(self, mapa):
+        self.intentos += 1
+        if self.intentos <= self.fallos:
+            self.estado = {**self.estado, "modo": "reposo", "mapa": None, "error": "FAIL: Livox 192.168.1.126 does not answer"}
+        else:
+            self.estado = {**self.estado, "modo": "navegar", "mapa": mapa, "error": None}
+
+
+def test_arranque_reintenta_si_la_navegacion_falla(tmp_path):
+    async def run():
+        simulado.crear_mapa_demo(tmp_path)
+        (tmp_path / ".ultimo").write_text("Planta_0_IQS\n")
+        m = ModosQueFallan(2)
+        await tablet_host.arranque(m, tmp_path, intentos=5, espera=0.05)
+        assert m.intentos == 3 and m.estado["modo"] == "navegar"
+        m2 = ModosQueFallan(99)
+        await tablet_host.arranque(m2, tmp_path, intentos=3, espera=0.01)
+        assert m2.intentos == 3 and m2.estado["modo"] == "reposo"        # gives up, the error stays for the tablet to show
     asyncio.run(run())

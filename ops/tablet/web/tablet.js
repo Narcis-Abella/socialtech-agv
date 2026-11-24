@@ -473,9 +473,24 @@ Robot.on('estado', e => {
   if (S.mapping && S.mapping.paso === 'curso' && prev.modo === 'procesar' && e.modo === 'navegar') { S.mapping = {paso: 'listo', mapa: e.mapa}; S.view = 'map'; }
   if (S.view === 'travel' && !v) S.view = 'goto';
   if (prev.viaje && prev.viaje.estado !== 'llegado' && v && v.estado === 'llegado' && S.sound) pitido();
+  mantenerPantalla(necesitaPantalla());
   render();
 });
 Robot.on('mapas', m => { R.mapas = m.mapas; render(); });
+
+// A locked iPad stops running the page, the heartbeat stops and the chair stops after 1.5 s: while the chair is on a trip, following someone or recording,
+// the screen is kept on (Screen Wake Lock, Safari 16.4+). The lock is lost when the page is hidden, so it is asked for again when it comes back.
+let wakeLock = null, pidiendo = false;
+async function mantenerPantalla(on) {
+  if (!('wakeLock' in navigator) || pidiendo) return;
+  try {
+    pidiendo = true;
+    if (on && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
+    else if (!on && wakeLock) { const w = wakeLock; wakeLock = null; await w.release(); }
+  } catch (e) { wakeLock = null; } finally { pidiendo = false; }
+}
+const necesitaPantalla = () => viajeActivo() || S.cam.follow || E().modo === 'grabar';
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') mantenerPantalla(necesitaPantalla()); });
 Robot.on('conexion', async ok => {
   R.conectado = ok;
   if (ok) R.simulado = (await Robot.orden('sim', {que: 'ninguno'})).ok;

@@ -33,14 +33,31 @@ TIPOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
          ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json", ".ico": "image/x-icon"}
 
 
-async def arranque(modos_, raiz):
-    """Navigate on the last map used when the board boots, if it is still there (the design's "starts by itself in navigation mode")."""
+async def arranque(modos_, raiz, intentos=6, espera=15.0):
+    """Navigate on the last map used when the board boots, if it is still there (the design's "starts by itself in navigation mode").
+    At boot the Livox may still be powering up and nav_live.sh stops with "FAIL: Livox ... does not answer": try again, `espera` s apart, up to
+    `intentos` times; a run still navigating after `espera` s counts as started. Stops trying as soon as someone at the tablet does something else."""
     f = Path(raiz) / ".ultimo"
     if not f.exists():
         return
     nombre = f.read_text().strip()
-    if nombre in [m["nombre"] for m in mapas.listar(raiz)]:
+    if nombre not in [m["nombre"] for m in mapas.listar(raiz)]:
+        return
+    loop = asyncio.get_running_loop()
+    for _ in range(intentos):
         await modos_.navegar(nombre)
+        t_end = loop.time() + espera
+        while loop.time() < t_end:
+            e = modos_.estado
+            if e["modo"] == "reposo" and e["error"]:
+                break
+            if e["modo"] not in ("navegar", "cambiando") or e["mapa"] not in (None, nombre):
+                return                          # someone took over (mapping, another map)
+            await asyncio.sleep(min(1.0, espera / 5))
+        e = modos_.estado
+        if not (e["modo"] == "reposo" and e["error"]):
+            return
+        await asyncio.sleep(espera)
 
 
 def _respuesta(status, body=b"", tipo="text/plain; charset=utf-8"):
@@ -146,12 +163,14 @@ class App:
     async def iniciar(self):
         if isinstance(self.enlace, enlace.EnlaceRos):
             self.enlace.iniciar()
-        await arranque(self.modos, self.raiz)
+        self._arranque_t = asyncio.get_running_loop().create_task(arranque(self.modos, self.raiz))   # retries for minutes at boot: never blocks the page
         self._server = await serve(self._cliente, "0.0.0.0", self.puerto, process_request=self._http)
         self.puerto = next(iter(self._server.sockets)).getsockname()[1]
         self._bucle_t = asyncio.get_running_loop().create_task(self._bucle())
 
     async def cerrar(self):
+        if getattr(self, "_arranque_t", None):
+            self._arranque_t.cancel()
         if self._bucle_t:
             self._bucle_t.cancel()
             with contextlib.suppress(asyncio.CancelledError):

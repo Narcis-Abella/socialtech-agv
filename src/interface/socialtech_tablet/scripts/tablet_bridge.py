@@ -113,7 +113,9 @@ class TabletBridge(Node):
         steady = Clock(clock_type=ClockType.STEADY_TIME)
         self.create_timer(0.05, self.tick, clock=steady)
         self.create_timer(0.2, self.enviar_estado, clock=steady)
-        self.stop_pub.publish(Bool(data=False))
+        # No release at start-up: if a previous bridge died mid-trip, stop_gate is holding the chair and only the person at the tablet releases it (soltar_parada).
+        # A goal left by that bridge is nobody's now: it is cancelled once the action's cancel service is up, so a release cannot set the chair off again.
+        self._huerfanos_cancelados = False
 
     # ------------------------------------------------------------------ inputs
     def on_pose(self, m):
@@ -197,6 +199,10 @@ class TabletBridge(Node):
 
     # ------------------------------------------------------------------ every 50 ms / 200 ms
     def tick(self):
+        if not self._huerfanos_cancelados and (self.viaje.activo or self.cancel_all.service_is_ready()):
+            if not self.viaje.activo:                                # once ours exists there is nothing orphaned to cancel, and ours must live
+                self.cancel_all.call_async(CancelGoal.Request())      # empty id and stamp: every goal of the action
+            self._huerfanos_cancelados = True
         while True:
             try:
                 self.orden(self.puerto.q.get_nowait())

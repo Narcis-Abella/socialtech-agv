@@ -59,6 +59,8 @@ def test_tablet_bridge_node():
 
         state = json.loads(f.readline())
         assert set(state) == KEYS, state
+        # a (re)started bridge must not release a STOP by itself: stop_gate may be holding a chair whose previous bridge died mid-trip
+        assert False not in stops, "tablet_bridge published a release at start-up"
         executor = rclpy.executors.MultiThreadedExecutor()
         executor.add_node(node)
         end = time.monotonic() + 8
