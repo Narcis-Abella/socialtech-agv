@@ -1,0 +1,40 @@
+# ops/tablet: the tablet server
+
+The iPad on the chair opens a web page served by the board itself (over the robot's Wi-Fi: no app to install). `tablet_host.py` serves that page, talks to it
+over one WebSocket, starts and stops the board's modes with the `ops/` scripts, and drives the chair through `tablet_bridge`
+(`src/interface/socialtech_tablet`), a ROS 2 node inside the robot container. It runs on the host, outside docker, because it is what starts the containers.
+
+```
+python3 ops/tablet/tablet_host.py --simulado            # a laptop: fake chair and a demo floor, http://localhost:8080
+~/venv-ops/bin/python3 ops/tablet/tablet_host.py        # the board (normally the systemd unit host/socialtech-tablet.service)
+```
+
+`--simulado` needs no board, ROS or docker (`simulado.py`). On the board it needs `websockets==15.0.1` in `~/venv-ops` (`host/setup_host.sh` installs it with
+`TABLET=1` in `robot.conf`). The PIN for mapping and deleting maps is `TABLET_PIN` (default 1234).
+
+| File | What |
+|---|---|
+| `tablet_host.py` | HTTP (the page in `web/`, each map's plan as `/mapas/<map>.png`) and the WebSocket `/ws`; at start, navigation on the last map used (`~/maps/.ultimo`) |
+| `tablet_core.py` | The decisions: which order is allowed now, what goes to the bridge, the heartbeat watchdog (1.5 s without one during a trip = stop), the state |
+| `modos.py` | The four modes: idle, recording (`record_bag.sh`), processing (`make_map.sh`), navigating (`PROD=1 NAV=1 BASE=1 TABLET=1 nav_live.sh`); one at a time, on a pseudo-terminal, stopped with Ctrl-C |
+| `enlace.py` | TCP link to `tablet_bridge` on 127.0.0.1:8765, one JSON object per line |
+| `mapas.py`, `lugares.py` | `~/maps/<map>/` as the tablet sees it, and its named places (`places.yaml`) |
+| `simulado.py` | The fake chair and the demo floor of `--simulado` |
+| `web/` | The tablet's page |
+
+## Protocol
+
+Tablet to server, `{"orden": …, "id": optional, …}`: `ir_a {lugar}`, `pausar`, `seguir`, `cancelar`, `parar`, `soltar_parada`, `latido` (every 0.5 s),
+`empezar_mapeado {nombre, pin}`, `terminar_mapeado`, `descartar_mapeado`, `guardar_lugar {nombre}` (the chair's pose now), `borrar_lugar {nombre}`,
+`usar_mapa {mapa}`, `borrar_mapa {mapa, pin}`, and with `--simulado` only `sim {que: obstaculo | perdida | bateria}`.
+
+Server to tablet: `{"tipo": "respuesta", "id", "ok", "error"}` for each order with an id (the error is the sentence the tablet shows), `{"tipo": "mapas",
+"mapas": [{nombre, fecha, ancho, alto, resolucion, origen, lugares}]}` on connect and when maps or places change, and `{"tipo": "estado", modo, mapa, ros,
+ubicacion (ok | ubicandose | perdida | desconocida), motivo, pose, viaje, bateria, parada, grabacion, procesado, error}` twice a second and on every change.
+
+Server to bridge: `{"orden": "ir_a", x, y, yaw}`, `cancelar`, `parar`, `soltar_parada`, `latido` (every 0.5 s). Bridge to server, about five times a second:
+`{ubicacion, motivo, pose, viaje, bateria, parada}`.
+
+## Tests
+
+`pytest ops/tablet` (no ROS, no board; `test_tablet_host.py` is skipped without `websockets`).

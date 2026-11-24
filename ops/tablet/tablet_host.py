@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""The tablet server, on the board's host (outside docker: it starts and stops the containers). It serves the tablet's web page over the robot's own Wi-Fi,
+one WebSocket per tablet for orders and state, and each map's plan as a PNG.
+  python3 ops/tablet/tablet_host.py [--simulado] [--puerto 8080] [--mapas ~/maps]
+--simulado: no board, no ROS, no docker (simulado.py): a demo floor in a temporary folder and a fake chair, for working on the tablet from a laptop.
+On the board it runs as the systemd unit host/socialtech-tablet.service (host/setup_host.sh, TABLET=1 in robot.conf), with ~/venv-ops/bin/python3
+(websockets==15.0.1). At start it navigates on the last map used (<maps>/.ultimo), if that map still exists.
+Protocol and decisions: tablet_core.py; the link to tablet_bridge: enlace.py; the modes: modos.py; README.md next to this file."""
+import argparse
+import asyncio
+import contextlib
+import json
+import os
+import tempfile
+import time
+import urllib.parse
+from pathlib import Path
+
+from websockets.asyncio.server import serve
+from websockets.datastructures import Headers
+from websockets.exceptions import ConnectionClosed
+from websockets.http11 import Response
+
+import enlace
+import mapas
+import modos
+import simulado as simulado_mod   # `simulado` is also App's flag
+import tablet_core
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+TIPOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+         ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json", ".ico": "image/x-icon"}
+
+
+async def arranque(modos_, raiz):
+    """Navigate on the last map used when the board boots, if it is still there (the design's "starts by itself in navigation mode")."""
+    f = Path(raiz) / ".ultimo"
+    if not f.exists():
+        return
+    nombre = f.read_text().strip()
+    if nombre in [m["nombre"] for m in mapas.listar(raiz)]:
+        await modos_.navegar(nombre)
+
+
+def _respuesta(status, body=b"", tipo="text/plain; charset=utf-8"):
+    reason = {200: "OK", 404: "Not Found", 400: "Bad Request"}.get(status, "OK")
+    return Response(status, reason, Headers([("Content-Type", tipo), ("Content-Length", str(len(body))), ("Cache-Control", "no-cache")]), body)
+
+
+class App:
+    def __init__(self, simulado=False, mapas_dir=None, puerto=8080, web_dir=HERE / "web", pin=None):
+        self.simulado, self.puerto, self.web = simulado, puerto, Path(web_dir).resolve()
+        self.pin = pin or os.environ.get("TABLET_PIN", "1234")
+        if simulado:
+            self.raiz = Path(mapas_dir) if mapas_dir else Path(tempfile.mkdtemp(prefix="tablet-sim-"))
+            nombre = simulado_mod.crear_mapa_demo(self.raiz)
+            if not (self.raiz / ".ultimo").exists():
+                (self.raiz / ".ultimo").write_text(nombre + "\n")
+            self.enlace = simulado_mod.EnlaceFalso(time.monotonic)
+            self.modos = simulado_mod.ModosFalsos(self.raiz, reloj=time.monotonic, enlace=self.enlace)
+        else:
+            self.raiz = Path(mapas_dir or Path.home() / "maps")
+            self.enlace = enlace.EnlaceRos()
+            self.modos = modos.Modos(REPO, self.raiz)
+        self.tablet = tablet_core.Tablet(self.modos, self.enlace, self.raiz, self.pin, simulado=simulado)
+        self.clientes = set()
+        self._png = {}
+        self._server = self._bucle_t = None
+
+    # ------------------------------------------------------------------ HTTP
+    def _estatico(self, ruta):
+        rel = urllib.parse.unquote(ruta.split("?", 1)[0]).lstrip("/") or "index.html"
+        f = (self.web / rel).resolve()
+        if self.web not in f.parents or not f.is_file():
+            return _respuesta(404, b"not found")
+        return _respuesta(200, f.read_bytes(), TIPOS.get(f.suffix, "application/octet-stream"))
+
+    def _plano(self, ruta):
+        nombre = urllib.parse.unquote(ruta.split("?", 1)[0])[len("/mapas/"):]
+        if not nombre.endswith(".png"):
+            return _respuesta(404, b"not found")
+        try:
+            d = mapas.carpeta(self.raiz, nombre[:-4])
+        except ValueError:
+            return _respuesta(404, b"not found")
+        pgm = d / "map.pgm"
+        clave = (str(pgm), pgm.stat().st_mtime)
+        if clave not in self._png:
+            self._png = {clave: mapas.pgm_a_png(pgm.read_bytes())}
+        return _respuesta(200, self._png[clave], "image/png")
+
+    def _http(self, connection, request):
+        if request.path.split("?", 1)[0] == "/ws":
+            return None
+        if request.path.startswith("/mapas/"):
+            return self._plano(request.path)
+        return self._estatico(request.path)
+
+    # ------------------------------------------------------------------ WebSocket
+    async def _mandar(self, ws, msg):
+        with contextlib.suppress(ConnectionClosed):
+            await ws.send(json.dumps(msg, ensure_ascii=False))
+
+    async def _difundir(self, msg):
+        await asyncio.gather(*(self._mandar(ws, msg) for ws in list(self.clientes)))
+
+    async def _cliente(self, ws):
+        self.clientes.add(ws)
+        try:
+            await self._mandar(ws, self.tablet.mapas_msg())
+            await self._mandar(ws, self.tablet.estado())
+            async for raw in ws:
+                try:
+                    msg = json.loads(raw)
+                    if not isinstance(msg, dict):
+                        raise ValueError
+                except ValueError:
+                    await self._mandar(ws, {"tipo": "respuesta", "id": None, "ok": False, "error": "Mensaje no válido"})
+                    continue
+                r = await self.tablet.manejar(msg)
+                if msg.get("id") is not None or not r["ok"]:
+                    await self._mandar(ws, r)
+                if msg.get("orden") != "latido":
+                    await self._difundir(self.tablet.estado())
+        except ConnectionClosed:
+            pass
+        finally:
+            self.clientes.discard(ws)
+
+    async def _bucle(self):
+        version, ultimo, t_ultimo = self.tablet.version_mapas, None, 0.0
+        while True:
+            await self.tablet.tick()
+            if self.tablet.version_mapas != version:
+                version = self.tablet.version_mapas
+                await self._difundir(self.tablet.mapas_msg())
+            e = self.tablet.estado()
+            now = time.monotonic()
+            if e != ultimo or now - t_ultimo >= 0.5:
+                ultimo, t_ultimo = e, now
+                await self._difundir(e)
+            await asyncio.sleep(0.1)
+
+    # ------------------------------------------------------------------ life
+    async def iniciar(self):
+        if isinstance(self.enlace, enlace.EnlaceRos):
+            self.enlace.iniciar()
+        await arranque(self.modos, self.raiz)
+        self._server = await serve(self._cliente, "0.0.0.0", self.puerto, process_request=self._http)
+        self.puerto = next(iter(self._server.sockets)).getsockname()[1]
+        self._bucle_t = asyncio.get_running_loop().create_task(self._bucle())
+
+    async def cerrar(self):
+        if self._bucle_t:
+            self._bucle_t.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._bucle_t
+        if self._server:
+            self._server.close()
+            await self._server.wait_closed()
+        if isinstance(self.enlace, enlace.EnlaceRos):
+            await self.enlace.cerrar()
+
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[1])
+    ap.add_argument("--simulado", action="store_true")
+    ap.add_argument("--puerto", type=int, default=8080)
+    ap.add_argument("--mapas", type=Path, default=None)
+    a = ap.parse_args()
+
+    async def run():
+        app = App(simulado=a.simulado, mapas_dir=a.mapas, puerto=a.puerto)
+        await app.iniciar()
+        print(f"tablet: http://localhost:{app.puerto}  (maps in {app.raiz}{', SIMULATED chair' if a.simulado else ''})", flush=True)
+        await asyncio.Future()
+
+    with contextlib.suppress(KeyboardInterrupt):
+        asyncio.run(run())
+
+
+if __name__ == "__main__":
+    main()
