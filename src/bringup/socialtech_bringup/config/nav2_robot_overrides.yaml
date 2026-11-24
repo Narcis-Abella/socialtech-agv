@@ -26,6 +26,9 @@ local_costmap:
           max_obstacle_height: 100.0
 collision_monitor:
   ros__parameters:
+    # 2026-11-24 (tablet): the monitor hands its velocities to socialtech_tablet's stop_gate, the last link before the base, which publishes cmd_vel
+    # (the tablet's STOP: src/interface/socialtech_tablet). nav_robot.launch.py starts the gate whenever it starts Nav2, so nothing else changes.
+    cmd_vel_out_topic: cmd_vel_monitor
     # 2026-10-26 (Narcis): the slowdown zones must not cut in-place rotation. action_type slowdown scales x, y and w alike (collision_monitor_node.cpp processStopSlowdownLimit),
     # limit scales all by min(1, linear_limit/|v|, angular_limit/|w|): angular_limit above the largest w (smoother 1.2) leaves a pure rotation (v = 0) untouched, while forward
     # motion is capped as before (0.7 x 0.6 = 0.42 and 0.4 x 0.6 = 0.24 m/s). Not validated in the sim: at commands below the cap, limit slows less than slowdown.

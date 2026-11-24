@@ -27,3 +27,8 @@ TAILSCALE=1
 # Orin to ~50 ms, at ~0.2-0.3 % of one core. 0 = stop and disable it (binary and unit stay). Keep 1 unless the stalls
 # are proven fixed in the kernel.
 NVME_HEARTBEAT=1
+
+# 1 = run the tablet's server at boot (ops/tablet/tablet_host.py, systemd unit socialtech-tablet): the tablet opens http://<this board>:8080 on the
+# robot's Wi-Fi. 0 = stop and disable it. TABLET_PIN: the 4 digits the tablet asks for before mapping or deleting a map.
+TABLET=1
+TABLET_PIN=1234

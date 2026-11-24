@@ -16,6 +16,7 @@
   <exec_depend>level_corrector</exec_depend>
   <exec_depend>gn_loc</exec_depend>
   <exec_depend>tracer_base</exec_depend>
+  <exec_depend>socialtech_tablet</exec_depend>
   <exec_depend>nav2_bringup</exec_depend>
   <exec_depend>nav2_map_server</exec_depend>
   <exec_depend>nav2_lifecycle_manager</exec_depend>

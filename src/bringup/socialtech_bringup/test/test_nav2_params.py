@@ -47,4 +47,7 @@ bt = merged["bt_navigator"]["ros__parameters"]["default_nav_to_pose_bt_xml"]
 assert bt.startswith("/opt/socialtech/share/socialtech_nav/behavior_trees/"), bt
 src_bt = os.path.join(here, "..", "..", "..", "navigation", "socialtech_nav", "behavior_trees", os.path.basename(bt))
 assert os.path.exists(src_bt), f"{src_bt}: the behavior tree the parameters name is not in the package"
+# The tablet's STOP (socialtech_tablet/stop_gate) is the last link before the base: the monitor hands its velocities to the gate, which publishes cmd_vel.
+# A monitor still on cmd_vel would bypass the gate (and two publishers would fight over the base)
+assert monitor["cmd_vel_out_topic"] == "cmd_vel_monitor", monitor["cmd_vel_out_topic"]
 print("ok")

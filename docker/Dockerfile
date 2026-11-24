@@ -174,6 +174,14 @@ RUN --mount=type=tmpfs,target=/tmp/build_nav \
  && colcon --log-base /tmp/log_nav build --base-paths src_nav --build-base /tmp/build_nav \
       --merge-install --install-base /opt/socialtech --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 
+# src/interface: socialtech_tablet (tablet_bridge and stop_gate, the robot side of the tablet: ops/tablet). Pure Python, builds in seconds.
+COPY src/interface/ /ws/src_interface/
+RUN --mount=type=tmpfs,target=/tmp/build_interface \
+    --mount=type=tmpfs,target=/tmp/log_interface \
+    . /opt/ros/jazzy/setup.sh \
+ && colcon --log-base /tmp/log_interface build --base-paths src_interface --build-base /tmp/build_interface \
+      --merge-install --install-base /opt/socialtech
+
 # src/bringup: socialtech_bringup (launch files, config, run_live). The last of our layers: it changes the most and builds in seconds.
 COPY src/bringup/ /ws/src_bringup/
 RUN --mount=type=tmpfs,target=/tmp/build_bringup \

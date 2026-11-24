@@ -9,7 +9,7 @@ Runs on NVIDIA Jetson Orin (AGX Orin, Orin NX, Orin Nano) with JetPack 7.2.1, RO
 host/    the Jetson itself (kernel modules, udev, networking, power): everything that cannot live in a container
 deps/    third-party sources pinned by commit, and the fixes we apply to them
 docker/  the Dockerfile and what the image copies from it
-src/     our ROS 2 packages, by role: localization/ navigation/ bringup/ simulation/ mapping/
+src/     our ROS 2 packages, by role: localization/ navigation/ bringup/ simulation/ mapping/ interface/
 ops/     running the robot from a board (host side) and the checks done by hand
 tools/   offline: the full-chain simulation, the map-building pipeline
 scripts/ the one command that runs every test that needs neither ROS nor a board
@@ -23,9 +23,11 @@ scripts/ the one command that runs every test that needs neither ROS nor a board
 | `src/localization/` | `gn_loc` (scan-to-map Gauss-Newton, `map -> odom`), `gn_supervisor` (watches `gn_loc`, holds Nav2 when it cannot be trusted and relocalizes with a correlative search + GICP on the map's 3D prior `<map>/prior/map.xyz`), `level_corrector` (slow roll/pitch correction of FAST-LIO2's odom frame against the map's 3D points), `planar_odom` (FAST-LIO2 `/Odometry` to the levelled planar `base_footprint` TF) |
 | `src/bringup/` | `socialtech_bringup`: the launch files, their defaults (`config/`) and `scripts/run_live`, the container half of `ops/nav_live.sh` |
 | `src/navigation/` | `socialtech_nav` (Nav2 parameters, behavior trees), `socialtech_costmap` (`DecayObstacleLayer`, height-band clearing) |
+| `src/interface/` | `socialtech_tablet`: `tablet_bridge` (the tablet's orders to Nav2, the robot's state back) and `stop_gate` (the tablet's STOP, between the collision monitor and the base) |
 | `src/simulation/` | `socialtech_livox_sim`, `socialtech_simreal`: built only into the `sim` image |
 | `src/mapping/` | `socialtech_mapping`: the beam counting of `tools/slam_bench/ghosts.py` in C++, built only into the `mapper` image |
 | `ops/` | `nav_live.sh` (starts the stack), `record_bag.sh`, `make_map.sh`, `rviz_live.sh` + `laptop/`, `build_image.sh` / `ship_image.sh` / `image_revision.sh`, `nav_exec.sh`, the base-layer checks (`tracer_test.sh` + `can_latency.py`: wheels in the air; `send_goal.py` (in `socialtech_bringup`, run with `ops/nav_exec.sh`): one recorded goal to Nav2) and their tests |
+| `ops/tablet/` | The tablet's server (`tablet_host.py`, on the host: the iPad's page over the robot's Wi-Fi, mapping, places, trips, STOP) and its page (`web/`); `--simulado` runs it on a laptop with a fake chair |
 | `tools/nav_sim/`, `tools/sim_realism/` | Full-chain simulation (simulated Mid-360 + real FAST-LIO2 + Nav2) on the AGX and its runners |
 | `tools/slam_bench/` | Offline: bag to map with Voxel-SLAM (`make_map.sh`), bag checks, Voxel-SLAM cost on the Jetsons |
 
@@ -55,6 +57,7 @@ Unset = the default; `0`, `false`, `no`, `off` mean off (`src/bringup/socialtech
 | `BASE=1` (with `NAV`) | off | Starts the Tracer base: **a goal MOVES THE ROBOT** |
 | `SUPERVISOR` | **on** | `gn_supervisor`; `SUPERVISOR=0` turns it off. The 3D prior is `<map>/prior/map.xyz` (made by `make_map.sh`; built here, in seconds, for a map that has none) |
 | `LEVEL_CORRECTOR` | on | The roll/pitch corrector; `0` turns it off (the static level of the mapping run) |
+| `TABLET` | **on** | `tablet_bridge` for the tablet's server (`ops/tablet`), and the stop gate stops the chair if it goes silent mid-motion; `TABLET=0` turns it off (the gate then only obeys an explicit stop) |
 | `PROD=1` | off | The robot as deployed: no bag recorder (DEV records ~14 GB/h with `NAV`), no rviz aids |
 | `HEAVY_DDS=1` | off | Driver and FAST-LIO2 on loopback with 64 kB datagrams; not measured on the Nano; refused with the supervisor |
 | `OVERLAY=1`, `STALE_IMAGE_OK=1` | off | See above |

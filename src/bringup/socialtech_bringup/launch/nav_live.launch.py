@@ -94,6 +94,21 @@ def supervisor_nodes():
         "lidar_decimate": int(os.environ.get("POINT_FILTER_NUM") or 2)}])]       # the density FAST-LIO2 runs with (run_live point_filter_num); the search was validated with 2, so another value is a change to re-validate
 
 
+def tablet_on():
+    """TABLET is ON unless set off (ops/nav_live.sh sets it, on by default; the rule of socialtech_bringup/scripts/flags.sh). The simulation scripts leave it unset."""
+    return os.environ.get("TABLET", "").lower() not in ("", "0", "false", "no", "off")
+
+
+def tablet_nodes():
+    """socialtech_tablet's tablet_bridge: the robot side of the tablet. ops/tablet/tablet_host.py (on the host) connects to it on 127.0.0.1:8765 and sends the
+    tablet's orders; it sends Nav2 goals, publishes the tablet's STOP for stop_gate (nav_robot.launch.py) and answers with the localization, the trip and the
+    battery. Respawned: stop_gate stops a chair in motion while it is down, and the server reconnects by itself."""
+    if not tablet_on():
+        return []
+    return [Node(package="socialtech_tablet", executable="tablet_bridge.py", name="tablet_bridge", output="screen", respawn=True, respawn_delay=2.0,
+                 parameters=[{"use_sim_time": False}])]
+
+
 def generate_launch_description():
     args = [DeclareLaunchArgument(n) for n in ("livox_config", "fastlio_params", "map", "sensor_height", "level_qx", "level_qy", "level_qz", "level_qw")]
     args += [DeclareLaunchArgument("overrides", default_value=LIVE_OVERRIDES)]
@@ -120,4 +135,5 @@ def generate_launch_description():
         ExecuteProcess(cmd=["python3", os.path.join(SCRIPTS, "live_paths.py"), "-", LC("map"), "--ros-args", "-p", "use_sim_time:=false"], output="screen", condition=IfCondition(LC("viz"))),
         ExecuteProcess(name="local_frame_aligner", output="screen", respawn=True, respawn_delay=2.0, cmd=["python3", "-B", os.path.join(SCRIPTS, "local_frame_aligner.py"), "--ros-args", "-p", ["use_sim_time:=", LC("sim_time")]]),
         *supervisor_nodes(),
+        *tablet_nodes(),
     ])

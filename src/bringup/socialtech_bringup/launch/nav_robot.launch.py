@@ -11,11 +11,16 @@ from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDesc
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration as LC
-from launch_ros.actions import SetParameter
+from launch_ros.actions import Node, SetParameter
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 LIVE_ARGS = ("livox_config", "fastlio_params", "map", "overrides", "sensor_height", "level_qx", "level_qy", "level_qz", "level_qw")
 LIVE_OVERRIDES = os.path.join(os.path.dirname(HERE), "config", "live_overrides.yaml")   # the default of `overrides` (see nav_live.launch.py)
+
+
+def tablet_on():
+    """The rule of socialtech_bringup/scripts/flags.sh on TABLET (ops/nav_live.sh sets it, on by default; the simulation scripts leave it unset)."""
+    return os.environ.get("TABLET", "").lower() not in ("", "0", "false", "no", "off")
 
 
 def include(path, condition=None, **args):
@@ -30,4 +35,8 @@ def generate_launch_description():
         include(os.path.join(nav2, "launch", "navigation_launch.py"), params_file=LC("nav2_params"), use_sim_time=LC("sim_time"), autostart="false", use_composition="False"),   # started by nav_start_when_localized.py
         GroupAction([SetParameter(name="publish_odom_tf", value=False),
                      include(os.path.join(tracer, "launch", "tracer_base.launch.py"), port_name="can_tracer", odom_frame="wheel_odom", base_frame="wheel_base_link")], condition=IfCondition(LC("base"))),
+        # the last link before the base: the collision monitor publishes on cmd_vel_monitor (nav2_robot_overrides.yaml) and stop_gate republishes on cmd_vel unless the tablet's
+        # STOP is on. With TABLET on it also stops a moving chair whose tablet_bridge went silent; without it, it only obeys an explicit stop (socialtech_tablet/README.md)
+        Node(package="socialtech_tablet", executable="stop_gate.py", name="stop_gate", output="screen", respawn=True, respawn_delay=1.0,
+             parameters=[{"require_alive": tablet_on(), "use_sim_time": False}]),
     ])
