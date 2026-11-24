@@ -55,10 +55,17 @@ def _chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
 
 
+# map_server's trinary reading of make_map.sh's PGM (occupied_thresh 0.65, free_thresh 0.196, grid2d.write_map): a pixel p is a wall when
+# (255 - p) / 255 >= 0.65 (p <= 89), free when it is <= 0.196 (p >= 206), unknown otherwise (205). The tablet draws the plan over its glass, so the
+# PNG is grey + alpha: walls solid black, free space clear, unknown a faint grey. The page inverts it on the dark theme.
+_GA = bytes([0, 255]) * 90 + bytes([128, 50]) * (206 - 90) + bytes([255, 0]) * (256 - 206)
+
+
 def pgm_a_png(pgm):
     w, h, data = leer_pgm(pgm)
-    rows = b"".join(b"\x00" + data[r * w:(r + 1) * w] for r in range(h))
-    return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0))
+    table = [_GA[2 * p:2 * p + 2] for p in range(256)]
+    rows = b"".join(b"\x00" + b"".join(table[p] for p in data[r * w:(r + 1) * w]) for r in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 4, 0, 0, 0))
             + _chunk(b"IDAT", zlib.compress(rows, 6)) + _chunk(b"IEND", b""))
 
 

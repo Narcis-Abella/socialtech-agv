@@ -52,11 +52,19 @@ def test_pgm_a_png_cabecera_y_tamano():
     length, kind = struct.unpack(">I4s", png[8:16])
     assert kind == b"IHDR"
     w, h, depth, colour = struct.unpack(">IIBB", png[16:26])
-    assert (w, h, depth, colour) == (7, 5, 8, 0)
+    assert (w, h, depth, colour) == (7, 5, 8, 4)          # grey + alpha: the tablet draws the plan over its glass
+
+
+def _pixels(png):
     idat = png.index(b"IDAT")
     size = struct.unpack(">I", png[idat - 4:idat])[0]
-    rows = zlib.decompress(png[idat + 4:idat + 4 + size])
-    assert rows == (b"\x00" + bytes([100]) * 7) * 5
+    return zlib.decompress(png[idat + 4:idat + 4 + size])
+
+
+def test_pgm_a_png_libre_transparente_muro_opaco():
+    """map_server's trinary reading of make_map's PGM (occupied_thresh 0.65, free_thresh 0.196): 0..89 wall, 206..255 free, the rest (205) unknown."""
+    raw = b"P5\n4 1\n255\n" + bytes([0, 89, 205, 254])
+    assert _pixels(mapas.pgm_a_png(raw)) == b"\x00" + bytes([0, 255, 0, 255, 128, 50, 255, 0])
 
 
 def test_pgm_a_png_rechaza_lo_que_no_es_p5():

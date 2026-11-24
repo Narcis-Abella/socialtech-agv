@@ -297,3 +297,46 @@ def test_viaje_cortado_por_el_supervisor_queda_pausado(tmp_path):
     enlace.state = {**enlace.state, "viaje": None, "ubicacion": "perdida"}
     run(t.tick())
     assert t.estado()["viaje"] == {"lugar": "Laboratorio", "estado": "pausado", "metros_restantes": None, "segundos_restantes": None, "ruta": []}
+
+
+def test_comprobar_pin(tmp_path):
+    t, *_ = setup(tmp_path)
+    assert orden(t, "comprobar_pin", pin="1234")["ok"]
+    assert orden(t, "comprobar_pin", pin="9999")["error"] == "PIN incorrecto"
+
+
+def test_viaje_cortado_se_ve_pausado_sin_esperar_al_tick(tmp_path):
+    """The state broadcast right after an order (before the next tick) must already show the cut trip as paused, not as no trip."""
+    t, enlace, _, _ = setup(tmp_path)
+    orden(t, "ir_a", lugar="Laboratorio")
+    en_camino(enlace)
+    t.estado()
+    enlace.state = {**enlace.state, "viaje": None, "ubicacion": "perdida"}
+    assert t.estado()["viaje"]["estado"] == "pausado"
+
+
+def test_viaje_llegado_no_revive_como_pausado(tmp_path):
+    t, enlace, _, _ = setup(tmp_path)
+    orden(t, "ir_a", lugar="Laboratorio")
+    en_camino(enlace)
+    run(t.tick())
+    enlace.state = {**enlace.state, "viaje": {"estado": "llegado", "metros_restantes": 0.0, "segundos_restantes": 0.0, "ruta": []}}
+    assert t.estado()["viaje"]["estado"] == "llegado"
+    enlace.state = {**enlace.state, "viaje": None}
+    run(t.tick())
+    assert t.estado()["viaje"] is None
+
+
+def test_salir_de_navegar_olvida_el_viaje(tmp_path):
+    """A trip belongs to one navigation run on one map: recording a new map, or switching maps, ends it."""
+    t, enlace, modos, _ = setup(tmp_path)
+    orden(t, "ir_a", lugar="Laboratorio")
+    en_camino(enlace)
+    run(t.tick())
+    modos.estado = {**modos.estado, "modo": "grabar", "mapa": None}
+    run(t.tick())
+    modos.estado = {**modos.estado, "modo": "navegar", "mapa": "Planta_1"}
+    enlace.state = {**enlace.state, "viaje": None}
+    run(t.tick())
+    assert t.estado()["viaje"] is None
+    assert orden(t, "seguir")["error"] == "No hay ningún viaje que seguir"

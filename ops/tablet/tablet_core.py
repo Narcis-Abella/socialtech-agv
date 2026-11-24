@@ -20,7 +20,7 @@ SIN_LATIDO_S = 1.5
 EN_MARCHA = ("en_camino", "esperando")
 ERROR_SIN_TABLET = "Se perdió la conexión con la tablet: silla parada"
 ARGS = {"ir_a": ("lugar",), "empezar_mapeado": ("nombre", "pin"), "guardar_lugar": ("nombre",), "borrar_lugar": ("nombre",),
-        "usar_mapa": ("mapa",), "borrar_mapa": ("mapa", "pin"), "sim": ("que",)}
+        "usar_mapa": ("mapa",), "borrar_mapa": ("mapa", "pin"), "sim": ("que",), "comprobar_pin": ("pin",)}
 
 
 class Rechazo(Exception):
@@ -46,6 +46,7 @@ class Tablet:
         self._parada_por_latido = False
         self._error = None
         self._visto_en_marcha = False   # the bridge reported this trip under way at least once
+        self._mapa_viaje = None
         self._ultimo_mapa = (self.raiz / ".ultimo").read_text().strip() if (self.raiz / ".ultimo").exists() else None
 
     # ------------------------------------------------------------------ state
@@ -65,7 +66,22 @@ class Tablet:
         return {"lugar": self._lugar, "estado": v["estado"], "metros_restantes": v.get("metros_restantes"),
                 "segundos_restantes": v.get("segundos_restantes"), "ruta": v.get("ruta", [])}
 
+    def _revisar_viaje(self):
+        m = self.modos.estado
+        if self._lugar is not None and (m["modo"] != "navegar" or m["mapa"] != self._mapa_viaje):
+            self._lugar, self._pausado, self._visto_en_marcha = None, False, False     # a trip belongs to one navigation run on one map
+            return
+        v = self._bridge().get("viaje")
+        if self._lugar is not None and not self._pausado:
+            if v is not None and v.get("estado") in EN_MARCHA:
+                self._visto_en_marcha = True
+            elif v is not None:
+                self._visto_en_marcha = False         # arrived or failed: over, it must not come back as paused
+            elif self._visto_en_marcha:
+                self._pausado = True              # cut from outside (the supervisor holding Nav2): kept, so "seguir" can take it up again
+
     def estado(self):
+        self._revisar_viaje()
         m, b = self.modos.estado, self._bridge()
         return {"tipo": "estado", "modo": m["modo"], "mapa": m["mapa"], "ros": bool(getattr(self.enlace, "conectado", b != {})),
                 "ubicacion": b.get("ubicacion", "desconocida"), "motivo": b.get("motivo", ""), "pose": b.get("pose"),
@@ -131,10 +147,13 @@ class Tablet:
         if sitio is None:
             raise Rechazo("Ese lugar no está en el mapa activo")
         self.enlace.enviar({"orden": "ir_a", "x": sitio["x"], "y": sitio["y"], "yaw": sitio["yaw"]})
-        self._lugar, self._pausado, self._visto_en_marcha = lugar, False, False
+        self._lugar, self._pausado, self._visto_en_marcha, self._mapa_viaje = lugar, False, False, mapa
         self._t_latido, self._parada_por_latido = self.reloj(), False
         if self._error == ERROR_SIN_TABLET:
             self._error = None
+
+    async def _o_comprobar_pin(self, msg):
+        self._pin(msg)                                # the tablet's technician mode: unlocked only with the board's PIN
 
     async def _o_latido(self, msg):
         self._t_latido = self.reloj()
@@ -220,12 +239,7 @@ class Tablet:
         m = self.modos.estado
         if m["modo"] == "navegar":
             self._anotar_ultimo(m["mapa"])
-        v = self._bridge().get("viaje")
-        if self._lugar is not None and not self._pausado:
-            if v is not None and v.get("estado") in EN_MARCHA:
-                self._visto_en_marcha = True
-            elif v is None and self._visto_en_marcha:
-                self._pausado = True              # cut from outside (the supervisor holding Nav2): kept, so "seguir" can take it up again
+        self._revisar_viaje()
         if self._en_marcha() and not self._parada_por_latido and self._t_latido is not None and self.reloj() - self._t_latido > SIN_LATIDO_S:
             self.enlace.enviar({"orden": "parar"})
             self._parada_por_latido, self._pausado = True, True
