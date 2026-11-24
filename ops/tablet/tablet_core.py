@@ -1,0 +1,225 @@
+"""The tablet server's decisions, without the network: which orders from the tablet are allowed now, what goes to tablet_bridge, and the state the tablet
+draws. tablet_host.py owns the sockets and calls manejar() for each order, estado()/mapas_msg() to broadcast, and tick() every 0.1 s.
+
+Every tablet connected (two iPads, two tabs) sees the same state and the last order wins; there is one heartbeat clock, renewed by any of them. A trip that
+is under way (en_camino or esperando) and hears no heartbeat for 1.5 s is stopped: the bridge gets "parar", once, and the error says why. A paused trip
+remembers its place, so "seguir" (and "Seguir" after a STOP) sends the same goal again from wherever the chair is.
+
+Map folders: a new map's folder name is made from what the person typed (accents dropped, spaces to _, nothing else but letters, digits, _ . -), because
+ops/record_bag.sh refuses any other bag name and the bag and the map share it. The tablet shows the _ as spaces."""
+import re
+import time
+import unicodedata
+from pathlib import Path
+
+import lugares
+import mapas
+
+MAX_NOMBRE_MAPA = 40
+SIN_LATIDO_S = 1.5
+EN_MARCHA = ("en_camino", "esperando")
+ERROR_SIN_TABLET = "Se perdió la conexión con la tablet: silla parada"
+ARGS = {"ir_a": ("lugar",), "empezar_mapeado": ("nombre", "pin"), "guardar_lugar": ("nombre",), "borrar_lugar": ("nombre",),
+        "usar_mapa": ("mapa",), "borrar_mapa": ("mapa", "pin"), "sim": ("que",)}
+
+
+class Rechazo(Exception):
+    """An order refused: its text goes to the tablet as is."""
+
+
+def carpeta_de_mapa(nombre):
+    s = unicodedata.normalize("NFKD", nombre or "").encode("ascii", "ignore").decode()
+    s = re.sub(r"\s+", "_", s.strip())
+    s = re.sub(r"[^A-Za-z0-9_.-]", "", s)
+    s = re.sub(r"_+", "_", s).strip("_.")
+    return s[:MAX_NOMBRE_MAPA]
+
+
+class Tablet:
+    def __init__(self, modos, enlace, raiz_mapas, pin, reloj=time.monotonic, simulado=False):
+        self.modos, self.enlace, self.raiz = modos, enlace, Path(raiz_mapas)
+        self.pin, self.reloj, self.simulado = str(pin), reloj, simulado
+        self.version_mapas = 0
+        self._lugar = None            # the place of the trip under way or paused
+        self._pausado = False
+        self._t_latido = None
+        self._parada_por_latido = False
+        self._error = None
+        self._ultimo_mapa = (self.raiz / ".ultimo").read_text().strip() if (self.raiz / ".ultimo").exists() else None
+
+    # ------------------------------------------------------------------ state
+    def _bridge(self):
+        m = self.modos.estado
+        b = self.enlace.ultimo() if m["modo"] == "navegar" else None
+        return b or {}
+
+    def _viaje(self, b):
+        v = b.get("viaje")
+        if self._lugar is None:
+            return None
+        if self._pausado or v is None:
+            if not self._pausado:
+                return None
+            return {"lugar": self._lugar, "estado": "pausado", "metros_restantes": None, "segundos_restantes": None, "ruta": []}
+        return {"lugar": self._lugar, "estado": v["estado"], "metros_restantes": v.get("metros_restantes"),
+                "segundos_restantes": v.get("segundos_restantes"), "ruta": v.get("ruta", [])}
+
+    def estado(self):
+        m, b = self.modos.estado, self._bridge()
+        return {"tipo": "estado", "modo": m["modo"], "mapa": m["mapa"], "ros": bool(getattr(self.enlace, "conectado", b != {})),
+                "ubicacion": b.get("ubicacion", "desconocida"), "motivo": b.get("motivo", ""), "pose": b.get("pose"),
+                "viaje": self._viaje(b), "bateria": b.get("bateria"), "parada": bool(b.get("parada", False)),
+                "grabacion": m["grabacion"], "procesado": m["procesado"], "error": self._error or m["error"]}
+
+    def mapas_msg(self):
+        return {"tipo": "mapas", "mapas": mapas.listar(self.raiz)}
+
+    def _en_marcha(self):
+        v = self._bridge().get("viaje")
+        return self._lugar is not None and not self._pausado and v is not None and v.get("estado") in EN_MARCHA
+
+    def _hay_viaje(self):
+        return self._lugar is not None and (self._pausado or self._en_marcha())
+
+    def _anotar_ultimo(self, mapa):
+        if mapa and mapa != self._ultimo_mapa:
+            (self.raiz / ".ultimo").write_text(mapa + "\n")
+            self._ultimo_mapa = mapa
+            self.version_mapas += 1
+
+    # ------------------------------------------------------------------ orders
+    async def manejar(self, msg):
+        nombre = msg.get("orden")
+        try:
+            for a in ARGS.get(nombre, ()):
+                if a not in msg or msg[a] in (None, ""):
+                    raise Rechazo(f"Falta «{a}»")
+            f = getattr(self, f"_o_{nombre}", None) if isinstance(nombre, str) else None
+            if f is None:
+                raise Rechazo(f"Orden desconocida: {nombre}")
+            await f(msg)
+            ok, error = True, None
+        except Rechazo as e:
+            ok, error = False, str(e)
+        except ValueError as e:              # lugares / mapas refuse with the sentence the tablet shows
+            ok, error = False, str(e)
+        return {"tipo": "respuesta", "id": msg.get("id"), "ok": ok, "error": error}
+
+    def _pin(self, msg):
+        if str(msg.get("pin")) != self.pin:
+            raise Rechazo("PIN incorrecto")
+
+    def _mapa_activo(self):
+        mapa = self.modos.estado["mapa"]
+        if self.modos.estado["modo"] != "navegar" or not mapa:
+            raise Rechazo("La silla no está en modo navegar")
+        return mapa
+
+    def _ubicada(self):
+        b = self._bridge()
+        if b.get("ubicacion") != "ok" or b.get("pose") is None:
+            raise Rechazo("La silla no sabe dónde está: espera a que se ubique")
+        return b
+
+    def _enviar_viaje(self, lugar):
+        mapa = self._mapa_activo()
+        if self._bridge().get("parada"):
+            raise Rechazo("La silla está parada: pulsa Seguir primero")
+        self._ubicada()
+        sitio = next((p for p in lugares.leer(mapas.carpeta(self.raiz, mapa)) if p["nombre"] == lugar), None)
+        if sitio is None:
+            raise Rechazo("Ese lugar no está en el mapa activo")
+        self.enlace.enviar({"orden": "ir_a", "x": sitio["x"], "y": sitio["y"], "yaw": sitio["yaw"]})
+        self._lugar, self._pausado = lugar, False
+        self._t_latido, self._parada_por_latido = self.reloj(), False
+        if self._error == ERROR_SIN_TABLET:
+            self._error = None
+
+    async def _o_latido(self, msg):
+        self._t_latido = self.reloj()
+
+    async def _o_ir_a(self, msg):
+        self._enviar_viaje(msg["lugar"])
+
+    async def _o_pausar(self, msg):
+        if not self._en_marcha():
+            raise Rechazo("No hay ningún viaje en marcha")
+        self.enlace.enviar({"orden": "cancelar"})
+        self._pausado = True
+
+    async def _o_seguir(self, msg):
+        if self._lugar is None:
+            raise Rechazo("No hay ningún viaje que seguir")
+        self._enviar_viaje(self._lugar)
+
+    async def _o_cancelar(self, msg):
+        self.enlace.enviar({"orden": "cancelar"})
+        self._lugar, self._pausado = None, False
+
+    async def _o_parar(self, msg):
+        self.enlace.enviar({"orden": "parar"})
+        if self._lugar is not None:
+            self._pausado = True
+
+    async def _o_soltar_parada(self, msg):
+        self.enlace.enviar({"orden": "soltar_parada"})
+        self._parada_por_latido = False
+        if self._error == ERROR_SIN_TABLET:
+            self._error = None
+
+    async def _o_empezar_mapeado(self, msg):
+        self._pin(msg)
+        if self._hay_viaje():
+            raise Rechazo("Termina o cancela el viaje antes de mapear")
+        carpeta = carpeta_de_mapa(msg["nombre"])
+        if not carpeta:
+            raise Rechazo("Pon un nombre al recinto")
+        if (self.raiz / carpeta).exists() or (getattr(self.modos, "bolsas", None) and (self.modos.bolsas / carpeta).exists()):
+            raise Rechazo(f"Ya hay un mapa llamado «{carpeta}»")
+        await self.modos.grabar(carpeta)
+
+    async def _o_terminar_mapeado(self, msg):
+        await self.modos.terminar_grabacion(True)
+
+    async def _o_descartar_mapeado(self, msg):
+        await self.modos.terminar_grabacion(False)
+
+    async def _o_guardar_lugar(self, msg):
+        mapa = self._mapa_activo()
+        pose = self._ubicada()["pose"]
+        lugares.guardar(mapas.carpeta(self.raiz, mapa), msg["nombre"], pose["x"], pose["y"], pose["yaw"])
+        self.version_mapas += 1
+
+    async def _o_borrar_lugar(self, msg):
+        lugares.borrar(mapas.carpeta(self.raiz, self._mapa_activo()), msg["nombre"])
+        self.version_mapas += 1
+
+    async def _o_usar_mapa(self, msg):
+        if self._hay_viaje():
+            raise Rechazo("Termina o cancela el viaje antes de cambiar de mapa")
+        mapas.carpeta(self.raiz, msg["mapa"])        # refuses names that leave ~/maps or do not exist
+        await self.modos.navegar(msg["mapa"])
+        self._anotar_ultimo(msg["mapa"])
+
+    async def _o_borrar_mapa(self, msg):
+        self._pin(msg)
+        if msg["mapa"] == self.modos.estado["mapa"]:
+            raise Rechazo("No se puede borrar el mapa que está en uso")
+        mapas.borrar(self.raiz, msg["mapa"])
+        self.version_mapas += 1
+
+    async def _o_sim(self, msg):
+        if not self.simulado:
+            raise Rechazo("Orden no disponible")
+        if msg["que"] != "ninguno":
+            self.enlace.enviar({"orden": "sim", "que": msg["que"]})
+
+    # ------------------------------------------------------------------ every 0.1 s
+    async def tick(self):
+        m = self.modos.estado
+        if m["modo"] == "navegar":
+            self._anotar_ultimo(m["mapa"])
+        if self._en_marcha() and not self._parada_por_latido and self._t_latido is not None and self.reloj() - self._t_latido > SIN_LATIDO_S:
+            self.enlace.enviar({"orden": "parar"})
+            self._parada_por_latido, self._pausado = True, True
+            self._error = ERROR_SIN_TABLET
