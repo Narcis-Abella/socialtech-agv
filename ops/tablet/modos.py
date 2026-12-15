@@ -7,10 +7,12 @@ The scripts get a pseudo-terminal: record_bag.sh runs `docker run -t`, which ref
 written to it, the same keystroke the scripts were written for (nav_live.sh's recorder, record_bag.sh's trap). While one mode stops and the next starts,
 the mode is "cambiando". A script that exits on its own with a code other than 0 or 130 leaves the board idle with its last "FAIL:" line as the error."""
 import asyncio
+import fcntl
 import os
 import re
 import shutil
 import signal
+import termios
 import threading
 import time
 from pathlib import Path
@@ -84,7 +86,9 @@ class ProcesoPty:
 async def lanzar_en_pty(args):
     master, slave = os.openpty()
     try:
-        proc = await asyncio.create_subprocess_exec(*args, stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+        # the pty becomes the new session's controlling terminal: without it Linux turns 0x03 into no signal at all (bash takes the terminal by itself, sh does not)
+        proc = await asyncio.create_subprocess_exec(*args, stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+                                                    preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
     finally:
         os.close(slave)
     return ProcesoPty(proc, master)

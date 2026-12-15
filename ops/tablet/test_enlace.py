@@ -17,6 +17,7 @@ def test_enlace_ros_ida_y_vuelta():
                 recibido.append(json.loads(line))
                 if any(m.get("orden") == "parar" for m in recibido) and any(m.get("orden") == "latido" for m in recibido):
                     listo.set()
+            writer.close()                      # else wait_closed() below waits for this side for ever (python 3.12 on the board)
 
         srv = await asyncio.start_server(bridge, "127.0.0.1", 0)
         port = srv.sockets[0].getsockname()[1]
