@@ -39,8 +39,10 @@ class StopGate(Node):
         if self._published != self.gate.parada:
             self._published = self.gate.parada
             self.state_pub.publish(Bool(data=self.gate.parada))
-            log = self.get_logger().warn if self.gate.parada else self.get_logger().info
-            log(f"stopped ({self.gate.motivo})" if self.gate.parada else "released: velocities pass")
+            if self.gate.parada:                 # two calls on two lines: rclpy ties a severity to the calling line and raises if it changes
+                self.get_logger().warn(f"stopped ({self.gate.motivo})")
+            else:
+                self.get_logger().info("released: velocities pass")
 
     def on_cmd(self, m):
         self.gate.on_cmd(self.now(), (m.linear.x, m.angular.z))

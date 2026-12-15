@@ -1,4 +1,5 @@
-"""The real stop_gate node: velocities pass from cmd_vel_monitor to cmd_vel, and after a STOP on /tablet/stop only zeros reach cmd_vel until it is released.
+"""The real stop_gate node: velocities pass from cmd_vel_monitor to cmd_vel, and after a STOP on /tablet/stop only zeros reach cmd_vel until it is released;
+the same when the bridge's heartbeat goes silent mid-motion.
 Run where the package is built (the robot image): python3 test_stop_gate_node.py (own DDS domain, localhost only)."""
 import os
 import subprocess
@@ -31,13 +32,16 @@ def test_stop_gate_node():
     stop = node.create_publisher(Bool, "/tablet/stop", LATCHED)
     proc = subprocess.Popen([sys.executable, NODE])
     try:
-        def drive(seconds):
+        def drive(seconds, v=0.3, heartbeat=True):
             end = time.monotonic() + seconds
             while time.monotonic() < end:
-                t = Twist(); t.linear.x, t.angular.z = 0.3, 0.1
-                cmd.publish(t); alive.publish(Empty())
+                if heartbeat:
+                    alive.publish(Empty())
+                t = Twist(); t.linear.x, t.angular.z = v, v / 3
+                cmd.publish(t)
                 rclpy.spin_once(node, timeout_sec=0.05)
-        drive(3.0)                                            # discovery, then velocities flow
+        drive(3.0, v=0.0)                                     # discovery with the chair still: a velocity before the first heartbeat is a "sin_bridge" stop, by design
+        drive(1.0)                                            # velocities flow
         assert any(abs(x - 0.3) < 1e-9 for _, x, _ in out), "no velocity passed through the gate"
         stop.publish(Bool(data=True))
         drive(0.5)
@@ -50,6 +54,14 @@ def test_stop_gate_node():
         t_go = time.monotonic()
         drive(1.0)
         assert any(abs(x - 0.3) < 1e-9 for t, x, _ in out if t > t_go), "still stopped after the release"
+        drive(1.5, heartbeat=False)                           # the bridge dies mid-motion: alive_timeout_s is 1.0
+        t_mute = time.monotonic()
+        drive(0.5, heartbeat=False)
+        after = [(x, z) for t, x, z in out if t > t_mute]
+        assert after and all(x == 0.0 and z == 0.0 for x, z in after), f"still moving without a heartbeat: {after[:5]}"
+        t_back = time.monotonic()
+        drive(1.0)
+        assert all(x == 0.0 for t, x, _ in out if t > t_back), "a heartbeat that comes back must not release the stop by itself"
     finally:
         proc.terminate(); proc.wait(5)
         node.destroy_node(); rclpy.shutdown()
