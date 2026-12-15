@@ -261,6 +261,7 @@ function viewMap() {
   const e = E(), M = S.mapping || {paso: 'curso'};
   if (e.modo === 'grabar' && e.grabacion) {
     const g = e.grabacion, quieta = g.fase === 'quieta';
+    if (g.plano) return viewGrabando(g, quieta);
     return `<div class="pad" style="max-width:860px">${pasos(2)}
       <h2><span class="recdot"></span>Grabando «${esc(bonito(g.nombre))}»</h2>
       <p class="bigmsg">${quieta ? 'No muevas la silla: se está calibrando' : 'Muévela con el mando por todo el recinto'}</p>
@@ -292,6 +293,48 @@ function viewMap() {
   }
   return `<div class="pad"><h2>${e.modo === 'cambiando' ? 'Preparando la silla…' : 'No se está mapeando'}</h2><p class="mute" style="font-size:17px">${e.error ? esc(e.error) : ''}</p>
     <button class="btn pri" style="margin-top:16px" onclick="S.mapping=null;startMapping()">Mapear un recinto</button></div>`;
+}
+// The plan growing while it records, when the chair sends one (g.plano). This HTML does not change with every state, or the plan would blink:
+// pintarGrabacion() moves its parts after each render.
+function viewGrabando(g, quieta) {
+  const {ancho: W, alto: H, nota} = g.plano, k = Math.max(W, H) / 1000;
+  return `<div class="rec"><div class="mapwrap"><svg class="map" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet"><image class="plano" id="g-plano" x="0" y="0" width="${W}" height="${H}"/>
+      <polyline class="route" id="g-camino" style="stroke-width:${3 * k};opacity:.7"/><g id="g-rob" style="display:none"><circle r="34" class="halo"/><circle r="15" class="rob"/><path d="M5 -8 L17 0 L5 8z" class="robdir"/></g></svg></div>
+    <div class="recside"><span class="lbl">${PASOS[1]}</span>
+      <h3><span class="recdot"></span>Grabando «${esc(bonito(g.nombre))}»</h3>
+      <div class="reloj" id="g-reloj"></div>
+      <p style="font-size:18px;font-weight:600">${quieta ? 'No muevas la silla: se está calibrando' : 'Muévela con el mando por todo el recinto'}</p>
+      ${nota ? `<p class="mute" style="font-size:15px">${esc(nota)}</p>` : ''}
+      <button class="btn pri huge" style="margin-top:auto" onclick="terminarMapeado()">Terminar</button><button class="btn ghost" onclick="descartarMapeado()">Descartar</button></div></div>`;
+}
+const planoGrab = {nombre: null, version: -1, url: null, cargando: false};
+function pintarGrabacion() {
+  const g = E().grabacion, p = g && g.plano;
+  if (!p || !$('g-plano')) return;
+  const {alto: H, resolucion: res, origen: [ox, oy], pose} = p, k = Math.max(p.ancho, H) / 1000;
+  const P = (x, y) => [(x - ox) / res, H - (y - oy) / res];
+  $('g-reloj').textContent = reloj(g.segundos);
+  $('g-camino').setAttribute('points', p.camino.map(([x, y]) => P(x, y).join(',')).join(' '));
+  if (pose) {
+    $('g-rob').style.display = '';
+    $('g-rob').setAttribute('transform', `translate(${P(pose.x, pose.y).join(' ')}) rotate(${-pose.yaw * 180 / Math.PI}) scale(${k})`);
+  }
+  if (planoGrab.nombre !== g.nombre || p.version < planoGrab.version) Object.assign(planoGrab, {nombre: g.nombre, version: -1, url: null});
+  if (planoGrab.url && $('g-plano').getAttribute('href') !== planoGrab.url) $('g-plano').setAttribute('href', planoGrab.url);
+  if (p.version !== planoGrab.version && !planoGrab.cargando) cargarPlano(g.nombre, p.version);
+}
+async function cargarPlano(nombre, version) {
+  planoGrab.cargando = true;
+  try {
+    const r = await fetch(`/mapas/.grabando.png?v=${version}`);
+    if (r.ok) {
+      const url = URL.createObjectURL(await r.blob()), im = new Image(), viejo = planoGrab.url;
+      im.src = url; await im.decode();                       // decoded before it replaces the one on screen
+      if (planoGrab.nombre === nombre) Object.assign(planoGrab, {version, url});
+      if (viejo) setTimeout(() => URL.revokeObjectURL(viejo), 2000);
+    }
+  } catch (e) { /* Wi-Fi cut: the next state asks again */ } finally { planoGrab.cargando = false; }
+  pintarGrabacion();
 }
 function conPin(then) { if (S.tech && S.pin) return then(S.pin); askPin(then); }
 function empezarMapeado() {
@@ -451,6 +494,7 @@ function render() {
   const el = $('view');
   const editing = el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
   if (html !== lastHTML && !editing && !dedoAbajo) { el.innerHTML = html; lastHTML = html; if (v === 'cam' && S.cam.on) { camSig = ''; drawCam(); } }
+  pintarGrabacion();
   const vk = v + (v === 'map' ? (E().modo || '') + (S.mapping ? S.mapping.paso : '') : '');
   if (vk !== lastView) { lastView = vk; el.classList.add('enter'); clearTimeout(enterT); enterT = setTimeout(() => el.classList.remove('enter'), 650); }
   renderLayer();

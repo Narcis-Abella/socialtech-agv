@@ -6,6 +6,7 @@ over one WebSocket, starts and stops the board's modes with the `ops/` scripts, 
 
 ```
 python3 ops/tablet/tablet_host.py --simulado            # a laptop: fake chair and a demo floor, http://localhost:8080
+python3 ops/tablet/tablet_host.py --simulado --demo ~/maps/MAP      # the same on a real map: recording plays its mapping run back
 ~/venv-ops/bin/python3 ops/tablet/tablet_host.py        # the board (normally the systemd unit host/socialtech-tablet.service)
 ```
 
@@ -23,6 +24,7 @@ screen on, but browsers only grant it to https pages or localhost, and the board
 | `enlace.py` | TCP link to `tablet_bridge` on 127.0.0.1:8765, one JSON object per line |
 | `mapas.py`, `lugares.py` | `~/maps/<map>/` as the tablet sees it, and its named places (`places.yaml`) |
 | `simulado.py` | The fake chair and the demo floor of `--simulado` |
+| `repeticion.py` | `--demo`: the trajectory of a real mapping run, the plan uncovered along it, and trips planned on that plan |
 | `web/` | The tablet's page |
 
 ## Protocol
@@ -37,6 +39,9 @@ ubicacion (ok | ubicandose | perdida | desconocida), motivo, pose, viaje, bateri
 
 Server to bridge: `{"orden": "ir_a", x, y, yaw}`, `cancelar`, `parar`, `soltar_parada`, `latido` (every 0.5 s). Bridge to server, about five times a second:
 `{ubicacion, motivo, pose, viaje, bateria, parada}`.
+
+`grabacion.plano` (`{version, ancho, alto, resolucion, origen, pose, camino, nota}`, with the picture at `/mapas/.grabando.png`) is the plan growing during a recording.
+Only `--simulado --demo` sends it today: on the robot `record_bag.sh` records and nothing builds a plan until `make_map.sh`, so the tablet shows the clock alone.
 
 ## Tests
 

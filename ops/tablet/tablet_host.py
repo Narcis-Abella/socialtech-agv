@@ -24,6 +24,7 @@ from websockets.http11 import Response
 import enlace
 import mapas
 import modos
+import repeticion
 import simulado as simulado_mod   # `simulado` is also App's flag
 import tablet_core
 
@@ -66,16 +67,17 @@ def _respuesta(status, body=b"", tipo="text/plain; charset=utf-8"):
 
 
 class App:
-    def __init__(self, simulado=False, mapas_dir=None, puerto=8080, web_dir=HERE / "web", pin=None):
+    def __init__(self, simulado=False, mapas_dir=None, puerto=8080, web_dir=HERE / "web", pin=None, demo=None):
         self.simulado, self.puerto, self.web = simulado, puerto, Path(web_dir).resolve()
         self.pin = pin or os.environ.get("TABLET_PIN", "1234")
         if simulado:
             self.raiz = Path(mapas_dir) if mapas_dir else Path(tempfile.mkdtemp(prefix="tablet-sim-"))
-            nombre = simulado_mod.crear_mapa_demo(self.raiz)
+            rep = repeticion.Repeticion(demo) if demo else None
+            nombre = simulado_mod.copiar_demo(self.raiz, demo) if demo else simulado_mod.crear_mapa_demo(self.raiz)
             if not (self.raiz / ".ultimo").exists():
                 (self.raiz / ".ultimo").write_text(nombre + "\n")
-            self.enlace = simulado_mod.EnlaceFalso(time.monotonic)
-            self.modos = simulado_mod.ModosFalsos(self.raiz, reloj=time.monotonic, enlace=self.enlace)
+            self.enlace = simulado_mod.EnlaceFalso(time.monotonic, rep.poses[0][1:], repeticion.Rutas(rep).ruta, acelerado=2) if rep else simulado_mod.EnlaceFalso(time.monotonic)
+            self.modos = simulado_mod.ModosFalsos(self.raiz, reloj=time.monotonic, enlace=self.enlace, demo=nombre, rep=rep)
         else:
             self.raiz = Path(mapas_dir or Path.home() / "maps")
             self.enlace = enlace.EnlaceRos()
@@ -95,6 +97,9 @@ class App:
 
     def _plano(self, ruta):
         nombre = urllib.parse.unquote(ruta.split("?", 1)[0])[len("/mapas/"):]
+        if nombre == ".grabando.png":                # the plan of the recording under way, only where there is one (--demo)
+            hay = "plano" in (self.modos.estado["grabacion"] or {})
+            return _respuesta(200, self.modos.rep.png(), "image/png") if hay else _respuesta(404, b"not found")
         if not nombre.endswith(".png"):
             return _respuesta(404, b"not found")
         try:
@@ -188,10 +193,13 @@ def main():
     ap.add_argument("--simulado", action="store_true")
     ap.add_argument("--puerto", type=int, default=8080)
     ap.add_argument("--mapas", type=Path, default=None)
+    ap.add_argument("--demo", type=Path, default=None, help="with --simulado: a map folder of ops/make_map.sh to use instead of the invented floor")
     a = ap.parse_args()
+    if a.demo and not a.simulado:
+        ap.error("--demo needs --simulado")
 
     async def run():
-        app = App(simulado=a.simulado, mapas_dir=a.mapas, puerto=a.puerto)
+        app = App(simulado=a.simulado, mapas_dir=a.mapas, puerto=a.puerto, demo=a.demo)
         await app.iniciar()
         print(f"tablet: http://localhost:{app.puerto}  (maps in {app.raiz}{', SIMULATED chair' if a.simulado else ''})", flush=True)
         await asyncio.Future()

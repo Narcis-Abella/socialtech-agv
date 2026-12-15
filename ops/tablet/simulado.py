@@ -4,12 +4,15 @@ crear_mapa_demo() writes a map like ops/make_map.sh does (map.pgm, map.yaml, pla
 1000 x 600 pixels at 0.05 m (50 x 30 m), origin [0, 0]. EnlaceFalso stands where tablet_bridge stands (same orders, same state): the chair localizes in
 3.5 s, drives at 0.5 m/s x 6 along the corridor to the goal, stops on "parar" and obeys the `sim` orders of the prototype's buttons. ModosFalsos stands where
 modos.Modos stands: a recording that is "quieta" for 5 s, a processing of 6 s that leaves a new map (the demo floor without places). Both advance with the
-clock they are given, lazily, when someone reads their state: no task of their own, so a fake clock drives them in tests."""
+clock they are given, lazily, when someone reads their state: no task of their own, so a fake clock drives them in tests.
+
+With `--demo FOLDER` (copiar_demo) the floor is a real map instead, and a recording plays its real mapping run back with the plan appearing (repeticion.py)."""
 import math
 import shutil
 from pathlib import Path
 
 import mapas
+import repeticion
 
 RES = 0.05
 W, H = 1000, 600
@@ -58,6 +61,16 @@ def crear_mapa_demo(raiz):
     return DEMO
 
 
+def copiar_demo(raiz, carpeta):
+    """A map of ops/make_map.sh as the demo map: what the tablet reads of it, not the SLAM run."""
+    d = Path(raiz) / Path(carpeta).name
+    d.mkdir(parents=True, exist_ok=True)
+    for f in ("map.pgm", "map.yaml", "places.yaml"):
+        if (Path(carpeta) / f).exists() and not (d / f).exists():
+            shutil.copy(Path(carpeta) / f, d / f)
+    return d.name
+
+
 def _ruta(desde, hasta):
     """Corridor route of the prototype, in metres: out of the room to the corridor, along it, into the goal's room."""
     (ax, ay), (bx, by) = _px(*desde), _px(*hasta)
@@ -75,8 +88,8 @@ def _ruta(desde, hasta):
 
 
 class EnlaceFalso:
-    def __init__(self, reloj, inicio=(7.5, 22.5, 0.0)):
-        self.reloj = reloj
+    def __init__(self, reloj, inicio=(7.5, 22.5, 0.0), planear=_ruta, acelerado=ACELERADO):
+        self.reloj, self._planear, self.velocidad = reloj, planear, VELOCIDAD * acelerado
         self.conectado = True
         self._t0 = self._t = reloj()
         self.pose = {"x": inicio[0], "y": inicio[1], "yaw": inicio[2]}
@@ -112,7 +125,7 @@ class EnlaceFalso:
             self._viaje = "esperando"
             return
         self._viaje = "en_camino"
-        d = max(0.0, t - desde) * VELOCIDAD * ACELERADO
+        d = max(0.0, t - desde) * self.velocidad
         while d > 0 and self._ruta:
             tx, ty = self._ruta[0]
             dx, dy = tx - self.pose["x"], ty - self.pose["y"]
@@ -135,7 +148,7 @@ class EnlaceFalso:
         self._avanzar(t)
         o = msg.get("orden")
         if o == "ir_a":
-            self._ruta = _ruta((self.pose["x"], self.pose["y"]), (float(msg["x"]), float(msg["y"])))
+            self._ruta = self._planear((self.pose["x"], self.pose["y"]), (float(msg["x"]), float(msg["y"])))
             self._viaje = "en_camino"
         elif o == "cancelar":
             self._ruta, self._viaje = [], None
@@ -170,8 +183,8 @@ class ModosFalsos:
     FASES = ["Comprobando la grabación…", "Calculando la forma del sitio (Voxel-SLAM)…", "Quitando lo que se movía…",
              "Dibujando el plano para navegar…", "Preparando la ubicación automática…"]
 
-    def __init__(self, raiz, reloj, enlace=None):
-        self.raiz, self.reloj, self.enlace = Path(raiz), reloj, enlace
+    def __init__(self, raiz, reloj, enlace=None, demo=DEMO, rep=None):
+        self.raiz, self.reloj, self.enlace, self.demo, self.rep = Path(raiz), reloj, enlace, demo, rep
         self.bolsas = self.raiz / ".bolsas"
         self._modo, self._mapa, self._nombre, self._t0, self._error = "reposo", None, None, 0.0, None
 
@@ -180,12 +193,21 @@ class ModosFalsos:
         t = self.reloj()
         if self._modo == "procesar" and t - self._t0 >= 6:
             nuevo = self.raiz / self._nombre
-            shutil.copytree(self.raiz / DEMO, nuevo, ignore=shutil.ignore_patterns("places.yaml"))
+            shutil.copytree(self.raiz / self.demo, nuevo, ignore=shutil.ignore_patterns("places.yaml"))
             self._entrar("navegar", self._nombre)
         dt = round(t - self._t0)
         g = {"nombre": self._nombre, "segundos": dt, "fase": "quieta" if t - self._t0 < 5 else "moviendo"} if self._modo == "grabar" else None
+        if g and self.rep:
+            g["plano"] = self._plano(t)
         p = {"mapa": self._nombre, "segundos": dt, "ultima_linea": self.FASES[min(4, int((t - self._t0) / 1.2))]} if self._modo == "procesar" else None
         return {"modo": self._modo, "mapa": self._mapa, "grabacion": g, "procesado": p, "error": self._error}
+
+    def _plano(self, t):
+        rep = self.rep
+        rep.avanzar(max(0.0, t - self._t0 - 5) * repeticion.ACELERADO)
+        return {"version": rep.pasos // repeticion.ACELERADO, "ancho": rep.w, "alto": rep.h, "resolucion": rep.meta["resolucion"], "origen": rep.meta["origen"],
+                "pose": rep.pose, "camino": rep.camino,
+                "nota": "Recorrido completo: pulsa Terminar" if rep.completa else f"Simulación: repite un mapeado real, {repeticion.ACELERADO} veces más rápido"}
 
     def _entrar(self, modo, mapa=None):
         self._modo, self._mapa, self._t0, self._error = modo, mapa, self.reloj(), None
@@ -198,11 +220,15 @@ class ModosFalsos:
 
     async def grabar(self, nombre):
         self._nombre = nombre
+        if self.rep:
+            self.rep.empezar()
         self._entrar("grabar")
 
     async def terminar_grabacion(self, guardar):
         if self._modo != "grabar":
             raise ValueError("No se está grabando ningún recorrido")
+        if guardar and self.rep and self.enlace is not None and self.rep.pose:
+            self.enlace.pose = dict(self.rep.pose)          # the chair is where the recording left it
         self._entrar("procesar" if guardar else "reposo")
 
     async def procesar(self, bolsa, mapa):

@@ -120,3 +120,12 @@ def test_arranque_reintenta_si_la_navegacion_falla(tmp_path):
         await tablet_host.arranque(m2, tmp_path, intentos=3, espera=0.01)
         assert m2.intentos == 3 and m2.estado["modo"] == "reposo"        # gives up, the error stays for the tablet to show
     asyncio.run(run())
+
+
+def test_plano_de_la_grabacion_solo_con_demo(tmp_path):
+    async def run():
+        app, port = await arrancar(tmp_path)
+        await app.modos.grabar("Aula")
+        assert (await asyncio.to_thread(get, port, "/mapas/.grabando.png"))[0] == 404
+        await app.cerrar()
+    asyncio.run(run())
