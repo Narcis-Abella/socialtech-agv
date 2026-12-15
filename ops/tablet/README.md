@@ -12,6 +12,9 @@ python3 ops/tablet/tablet_host.py --simulado            # a laptop: fake chair a
 `--simulado` needs no board, ROS or docker (`simulado.py`). On the board it needs `websockets==15.0.1` in `~/venv-ops` (`host/setup_host.sh` installs it with
 `TABLET=1` in `robot.conf`). The PIN for mapping and deleting maps is `TABLET_PIN` (default 1234).
 
+On the iPad set Auto-Lock to Never (Settings, Display & Brightness). A locked iPad stops its heartbeat and that stops the chair; the page asks to keep the
+screen on, but browsers only grant it to https pages or localhost, and the board serves plain http.
+
 | File | What |
 |---|---|
 | `tablet_host.py` | HTTP (the page in `web/`, each map's plan as `/mapas/<map>.png`) and the WebSocket `/ws`; at start, navigation on the last map used (`~/maps/.ultimo`) |
