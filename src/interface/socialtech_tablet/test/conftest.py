@@ -8,4 +8,4 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 collect_ignore = []
 if importlib.util.find_spec("rclpy") is None:
-    collect_ignore += ["test_stop_gate_node.py", "test_tablet_bridge_node.py"]
+    collect_ignore += ["test_stop_gate_node.py", "test_tablet_bridge_node.py", "test_vista_mapeo_node.py"]
