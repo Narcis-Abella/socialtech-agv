@@ -1,8 +1,9 @@
 """A mapping run of the real robot, played back for `tablet_host.py --simulado --demo FOLDER`. FOLDER is a map of ops/make_map.sh: map.pgm, map.yaml (with
 its T_map_world rows) and vs/run/alidarState.txt, the Voxel-SLAM trajectory (t x y z qx qy qz qw ..., 10 poses a second, in the SLAM's world frame).
 
-Repeticion moves along that trajectory and uncovers the finished plan with a ray cast from each pose, as if it were being drawn live. The robot itself has
-no live plan yet: ops/record_bag.sh only records, and the plan comes out of ops/make_map.sh afterwards. Rutas plans the fake chair's trips on the same plan."""
+Repeticion moves along that trajectory and casts rays over the finished plan from each pose: the scans of the live view while recording (vista_mapeo, with
+FAST-LIO2, in the robot), without a LiDAR. Rutas plans the fake chair's trips on the same plan."""
+import bisect
 import heapq
 import math
 import re
@@ -12,8 +13,7 @@ import mapas
 
 DESCONOCIDO, LIBRE = 205, 206       # map.pgm as pgm_a_png reads it: below 90 a wall, from 206 free
 ACELERADO = 4                       # recording seconds per second
-PASO_S = 1.0                        # recording seconds between two looks
-ALCANCE_M, RAYOS = 8.0, 360
+ALCANCE_M, RAYOS = 8.0, 180
 RADIO_M = 0.35                      # half the Tracer's length
 
 
@@ -32,50 +32,38 @@ class Repeticion:
                                math.atan2(e * ux + f * uy + g * uz, a * ux + b * uy + c * uz)))
         t0 = self.poses[0][0]
         self.poses = [(t - t0, x, y, yaw) for t, x, y, yaw in self.poses]
-        self.empezar()
+        self._ts = [p[0] for p in self.poses]
 
-    def empezar(self):
-        self.visto = bytearray([DESCONOCIDO]) * (self.w * self.h)
-        self.pasos, self.pose, self.camino, self._i = 0, None, [], 0
+    def pose_en(self, segundos):
+        """Where the robot was `segundos` into the recording (the last pose; after the end, where it ended)."""
+        i = max(0, bisect.bisect_right(self._ts, segundos) - 1)
+        _, x, y, yaw = self.poses[i]
+        return {"x": x, "y": y, "yaw": yaw}
 
-    @property
-    def completa(self):
-        return self._i >= len(self.poses)
-
-    def avanzar(self, segundos):
-        """Look from every pose up to `segundos` of the recording, one each PASO_S."""
-        while not self.completa and self.pasos * PASO_S <= segundos:
-            t = self.pasos * PASO_S
-            while self._i < len(self.poses) and self.poses[self._i][0] <= t:
-                self._i += 1
-            _, x, y, yaw = self.poses[self._i - 1]
-            self.pose = {"x": x, "y": y, "yaw": yaw}
-            self.camino.append([round(x, 2), round(y, 2)])
-            self._mirar(x, y)
-            self.pasos += 1
-
-    def _mirar(self, x, y):
-        (ox, oy), res, w, h = self.meta["origen"], self.meta["resolucion"], self.w, self.h
-        cx, cy = (x - ox) / res, h - (y - oy) / res
-        plano, visto = self.plano, self.visto
+    def barrido(self, segundos):
+        """What the LiDAR sees from there, as vista_mapeo sends it (socialtech_tablet): one ray every 2 degrees over the finished plan, up to ALCANCE_M;
+        the first wall cell a ray meets is "pared", the free cells before it "suelo". Cells of 5 cm, [x_cm, y_cm] of their lower-left corner."""
+        p = self.pose_en(segundos)
+        (ox, oy), res, w, h, plano = self.meta["origen"], self.meta["resolucion"], self.w, self.h, self.plano
+        cx, cy = (p["x"] - ox) / res, h - (p["y"] - oy) / res
+        pared, suelo = set(), set()
         for k in range(RAYOS):
-            dx, dy = 2 * math.cos(k * math.tau / RAYOS), 2 * math.sin(k * math.tau / RAYOS)     # two cells a step, 2 x 2 cells uncovered
-            px, py, dentro = cx, cy, 0
-            for _ in range(int(ALCANCE_M / res / 2)):
+            dx, dy = math.cos(k * math.tau / RAYOS), math.sin(k * math.tau / RAYOS)
+            px, py = cx, cy
+            for _ in range(int(ALCANCE_M / res)):
                 c, r = int(px), int(py)
-                if not (0 <= c < w - 1 and 0 <= r < h - 1):
+                if not (0 <= c < w and 0 <= r < h):
                     break
-                j = r * w + c
-                visto[j:j + 2], visto[j + w:j + w + 2] = plano[j:j + 2], plano[j + w:j + w + 2]
-                if plano[j] < 90:
-                    dentro += 1
-                    if dentro > 3:              # a little of the wall's thickness, nothing behind it
-                        break
+                v = plano[r * w + c]
+                celda = (math.floor((ox + (c + 0.5) * res) * 20) * 5, math.floor((oy + (h - r - 0.5) * res) * 20) * 5)
+                if v < 90:
+                    pared.add(celda)
+                    break
+                if v >= LIBRE:
+                    suelo.add(celda)
                 px += dx
                 py += dy
-
-    def png(self):
-        return mapas.pgm_a_png(b"P5\n%d %d\n255\n" % (self.w, self.h) + bytes(self.visto))
+        return {"tipo": "vista", "t": segundos, "pose": p, "pared": sorted(map(list, pared)), "suelo": sorted(map(list, suelo))}
 
 
 class Rutas:

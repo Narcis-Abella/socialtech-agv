@@ -46,16 +46,16 @@ def test_trayectoria_en_el_mapa(demo):
     assert (round(t, 6), round(x, 6), round(y, 6)) == (10.0, 1.0, 3.0) and yaw == pytest.approx(math.pi / 2)
 
 
-def test_el_plano_aparece_y_no_ve_a_traves_del_muro(demo):
+def test_barrido_no_ve_a_traves_del_muro(demo):
     rep = repeticion.Repeticion(demo)
-    assert set(rep.visto) == {205}
-    rep.avanzar(0)
-    assert rep.visto[celda(2, 1)] == 254 and rep.visto[celda(7, 1)] == 205        # this room yes, the one behind the wall no
-    antes = sum(v != 205 for v in rep.visto)
-    rep.avanzar(60)
-    assert rep.completa and rep.pose["y"] == pytest.approx(3.0) and sum(v != 205 for v in rep.visto) > antes
-    assert all(v in (205, p) for v, p in zip(rep.visto, rep.plano))               # never something the plan does not say
-    assert rep.png().startswith(b"\x89PNG")
+    v = rep.barrido(0)                                                             # at (1, 1), in the first room
+    assert v["tipo"] == "vista" and (v["pose"]["x"], v["pose"]["y"]) == (pytest.approx(1.0), pytest.approx(1.0))
+    assert v["pared"] and v["suelo"] and all(c % 5 == 0 for p in v["pared"] + v["suelo"] for c in p)
+    assert any(395 <= x <= 410 and y < 250 for x, y in v["pared"])                # the wall between the rooms (x 3.95-4.15 m)
+    assert not any(x > 415 and y < 250 for x, y in v["pared"] + v["suelo"])        # and nothing behind it (only through the door, higher up)
+    assert all(rep.plano[celda(x / 100 + 0.025, y / 100 + 0.025)] == 254 for x, y in v["suelo"])
+    assert all(rep.plano[celda(x / 100 + 0.025, y / 100 + 0.025)] == 0 for x, y in v["pared"])
+    assert rep.barrido(60)["pose"]["y"] == pytest.approx(3.0)                      # after the end of the recording: where it ended
 
 
 def test_ruta_pasa_por_la_puerta(demo):
@@ -89,14 +89,37 @@ def test_grabar_con_demo(demo, tmp_path):
         e = simulado.EnlaceFalso(r, rep.poses[0][1:], repeticion.Rutas(rep).ruta)
         m = simulado.ModosFalsos(raiz, reloj=r, enlace=e, demo=nombre, rep=rep)
         await m.grabar("Nuevo")
-        p0 = m.estado["grabacion"]["plano"]
+        assert "plano" not in m.estado["grabacion"]
         r.t = 5 + 11 / repeticion.ACELERADO
-        p1 = m.estado["grabacion"]["plano"]
-        assert p1["version"] > p0["version"] and len(p1["camino"]) == 11 and p1["nota"].startswith("Recorrido completo")
         await m.terminar_grabacion(True)
         r.t += 7
         assert m.estado["mapa"] == "Nuevo" and e.pose["y"] == pytest.approx(3.0)        # the chair stays where the recording ended
         assert [x["lugares"] for x in mapas.listar(raiz) if x["nombre"] == "Nuevo"] == [[]]
+    asyncio.run(run())
+
+
+def test_vista_simulada(demo, tmp_path):
+    """--simulado --demo: while recording, the replayed run gives the live view's messages, as vista_mapeo does with FAST-LIO2."""
+    async def run():
+        raiz = tmp_path / "maps"
+        nombre, rep, r = simulado.copiar_demo(raiz, demo), repeticion.Repeticion(demo), Reloj()
+        e = simulado.EnlaceFalso(r, rep.poses[0][1:], repeticion.Rutas(rep).ruta)
+        m = simulado.ModosFalsos(raiz, reloj=r, enlace=e, demo=nombre, rep=rep)
+        assert m.vista(r()) is None                                                    # not recording
+        await m.grabar("Nuevo")
+        r.t += 1.0
+        assert m.vista(r()) is None                                                    # still levelling
+        r.t += 1.0
+        vs = []
+        for _ in range(10):
+            r.t += 0.1
+            vs.append(m.vista(r()))
+        assert all(v and v["tipo"] == "vista" and v["pared"] for v in vs)
+        e.enviar({"orden": "sim", "que": "sin_vista"})
+        assert m.vista(r()) is None                                                    # the view cut off, the recording goes on
+        assert m.estado["modo"] == "grabar"
+        await m.terminar_grabacion(False)
         await m.grabar("Otro")
-        assert len(m.estado["grabacion"]["plano"]["camino"]) == 1                       # a new recording starts with the plan covered again
+        r.t += 3.0
+        assert m.vista(r()) is not None                                                # a new recording has its view again
     asyncio.run(run())

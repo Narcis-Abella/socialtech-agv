@@ -260,14 +260,7 @@ function startMapping() {
 function viewMap() {
   const e = E(), M = S.mapping || {paso: 'curso'};
   if (e.modo === 'grabar' && e.grabacion) {
-    const g = e.grabacion, quieta = g.fase === 'quieta';
-    if (g.plano) return viewGrabando(g, quieta);
-    return `<div class="pad" style="max-width:860px">${pasos(2)}
-      <h2><span class="recdot"></span>Grabando «${esc(bonito(g.nombre))}»</h2>
-      <p class="bigmsg">${quieta ? 'No muevas la silla: se está calibrando' : 'Muévela con el mando por todo el recinto'}</p>
-      <p class="mute" style="font-size:17px">${quieta ? 'Son solo unos segundos.' : 'Despacio, entrando en cada sala que quieras usar. Al acabar, vuelve al punto de partida.'}</p>
-      <div class="reloj">${reloj(g.segundos)}</div>
-      <div class="row"><button class="btn pri huge" onclick="terminarMapeado()">Terminar</button><button class="btn ghost" onclick="descartarMapeado()">Descartar</button></div></div>`;
+    return viewGrabando(e.grabacion, e.grabacion.fase === 'quieta');
   }
   if (e.modo === 'procesar' && e.procesado) {
     return `<div class="pad" style="max-width:860px">${pasos(3)}
@@ -294,48 +287,108 @@ function viewMap() {
   return `<div class="pad"><h2>${e.modo === 'cambiando' ? 'Preparando la silla…' : 'No se está mapeando'}</h2><p class="mute" style="font-size:17px">${e.error ? esc(e.error) : ''}</p>
     <button class="btn pri" style="margin-top:16px" onclick="S.mapping=null;startMapping()">Mapear un recinto</button></div>`;
 }
-// The plan growing while it records, when the chair sends one (g.plano). This HTML does not change with every state, or the plan would blink:
-// pintarGrabacion() moves its parts after each render.
+// The recording screen: the live view (vista_mapeo in the robot, one message per FAST-LIO2 scan, 10 a second), the clock and the buttons. This HTML does not
+// change with every state, or the canvases would be wiped: pintarGrabacion() updates its parts after each render.
 function viewGrabando(g, quieta) {
-  const {ancho: W, alto: H, nota} = g.plano, k = Math.max(W, H) / 1000;
-  return `<div class="rec"><div class="mapwrap"><svg class="map" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet"><image class="plano" id="g-plano" x="0" y="0" width="${W}" height="${H}"/>
-      <polyline class="route" id="g-camino" style="stroke-width:${3 * k};opacity:.7"/><g id="g-rob" style="display:none"><circle r="34" class="halo"/><circle r="15" class="rob"/><path d="M5 -8 L17 0 L5 8z" class="robdir"/></g></svg></div>
+  return `<div class="rec"><div class="mapwrap vista"><canvas id="v-fondo"></canvas><canvas id="v-barrido"></canvas><span class="vprev">Vista previa</span></div>
     <div class="recside"><span class="lbl">${PASOS[1]}</span>
       <h3><span class="recdot"></span>Grabando «${esc(bonito(g.nombre))}»</h3>
       <div class="reloj" id="g-reloj"></div>
       <p style="font-size:18px;font-weight:600">${quieta ? 'No muevas la silla: se está calibrando' : 'Muévela con el mando por todo el recinto'}</p>
-      ${nota ? `<p class="mute" style="font-size:15px">${esc(nota)}</p>` : ''}
+      <p class="mute" style="font-size:15px">${quieta ? 'Son solo unos segundos.' : 'Despacio, entrando en cada sala que quieras usar. Al acabar, vuelve al punto de partida.'}</p>
+      <p class="senal" id="v-senal"></p>
       <button class="btn pri huge" style="margin-top:auto" onclick="terminarMapeado()">Terminar</button><button class="btn ghost" onclick="descartarMapeado()">Descartar</button></div></div>`;
 }
-const planoGrab = {nombre: null, version: -1, url: null, cargando: false};
 function pintarGrabacion() {
-  const g = E().grabacion, p = g && g.plano;
-  if (!p || !$('g-plano')) return;
-  const {alto: H, resolucion: res, origen: [ox, oy], pose} = p, k = Math.max(p.ancho, H) / 1000;
-  const P = (x, y) => [(x - ox) / res, H - (y - oy) / res];
+  const g = E().grabacion;
+  if (!g || !$('v-fondo')) return;
   $('g-reloj').textContent = reloj(g.segundos);
-  $('g-camino').setAttribute('points', p.camino.map(([x, y]) => P(x, y).join(',')).join(' '));
-  if (pose) {
-    $('g-rob').style.display = '';
-    $('g-rob').setAttribute('transform', `translate(${P(pose.x, pose.y).join(' ')}) rotate(${-pose.yaw * 180 / Math.PI}) scale(${k})`);
+  const [cls, txt] = textoSenal();
+  $('v-senal').textContent = txt; $('v-senal').className = 'senal ' + cls;
+  pintarVista();
+}
+
+// ------------------------------------------------------------------ the live view while recording
+// V keeps every 5 cm cell seen ("x,y" in cm, their lower-left corner), the path, the chair and the last scan. Two canvases: below, what was seen (only ever
+// added to); above, the current scan in the route's green, the path and the chair, redrawn with every scan. The frame fits itself: when something seen falls
+// outside it, it is computed again and everything is redrawn from V.
+const V = {nombre: null, pared: new Set(), suelo: new Set(), camino: [], pose: null, barrido: null, senal: 0, tUlt: 0, tGo: 0, caja: null, lienzo: null};
+const vistaNueva = nombre => Object.assign(V, {nombre, pared: new Set(), suelo: new Set(), camino: [], pose: null, barrido: null, senal: 0, tUlt: 0, tGo: 0, caja: null});
+function textoSenal() {
+  const ahora = performance.now();
+  if (!V.tUlt) return V.tGo && ahora - V.tGo > 15000 ? ['mal', 'Vista no disponible: la grabación sigue'] : ['', 'Preparando la vista…'];
+  if (ahora - V.tUlt > 2000) return ['mal', 'Sin datos del LiDAR'];
+  return V.senal >= 9 ? ['bien', 'Señal del LiDAR: bien'] : ['mal', 'Señal del LiDAR: mal'];
+}
+function encuadrar(W, H) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const mete = (x, y) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); };
+  for (const set of [V.pared, V.suelo]) for (const k of set) { const c = k.indexOf(','); mete(k.slice(0, c) / 100, k.slice(c + 1) / 100); }
+  if (V.pose) mete(V.pose.x, V.pose.y);
+  if (x0 === Infinity) x0 = x1 = y0 = y1 = 0;
+  const M = 2, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;                  // 2 m of margin: it does not reframe with every step
+  const w = Math.max(x1 - x0 + 2 * M, 8), h = Math.max(y1 - y0 + 2 * M, 8), s = Math.min(W / w, H / h);
+  V.caja = {x0: cx - W / s / 2, y0: cy - H / s / 2, x1: cx + W / s / 2, y1: cy + H / s / 2, s};
+}
+function pintarVista(nuevas = []) {
+  const f = $('v-fondo'), b = $('v-barrido');
+  if (!f || !b) return;
+  const dpr = devicePixelRatio || 1, W = Math.round(f.clientWidth * dpr), H = Math.round(f.clientHeight * dpr);
+  if (!W || !H) return;
+  let todo = false;
+  if (f !== V.lienzo || f.width !== W || f.height !== H) { V.lienzo = f; f.width = b.width = W; f.height = b.height = H; todo = true; }
+  const fuera = (x, y) => !V.caja || x < V.caja.x0 || x + .05 > V.caja.x1 || y < V.caja.y0 || y + .05 > V.caja.y1;
+  if (!V.caja || (V.pose && fuera(V.pose.x, V.pose.y)) || nuevas.some(([x, y]) => fuera(x / 100, y / 100))) { encuadrar(W, H); todo = true; }
+  const {x0, y0, s} = V.caja, lado = Math.max(1, .05 * s);
+  const P = (x, y) => [(x - x0) * s, H - (y - y0) * s];
+  const css = getComputedStyle(f.parentNode), color = n => css.getPropertyValue(n).trim();
+  const cf = f.getContext('2d'), pared = color('--v-pared'), suelo = color('--v-suelo');
+  const celda = (x, y, esPared) => { const [px, py] = P(x / 100, y / 100); cf.fillStyle = esPared ? pared : suelo; cf.fillRect(px, py - lado, lado, lado); };
+  if (todo) {
+    cf.clearRect(0, 0, W, H);
+    for (const k of V.suelo) if (!V.pared.has(k)) { const c = k.indexOf(','); celda(+k.slice(0, c), +k.slice(c + 1), false); }
+    for (const k of V.pared) { const c = k.indexOf(','); celda(+k.slice(0, c), +k.slice(c + 1), true); }
+  } else nuevas.forEach(([x, y, esPared]) => celda(x, y, esPared));
+  const cb = b.getContext('2d'), verde = color('--green');
+  cb.clearRect(0, 0, W, H);
+  if (V.camino.length > 1) {
+    cb.strokeStyle = verde; cb.globalAlpha = .55; cb.lineWidth = 3 * dpr; cb.lineJoin = cb.lineCap = 'round';
+    cb.beginPath(); V.camino.forEach(([x, y], i) => { const [px, py] = P(x, y); i ? cb.lineTo(px, py) : cb.moveTo(px, py); }); cb.stroke(); cb.globalAlpha = 1;
   }
-  if (planoGrab.nombre !== g.nombre || p.version < planoGrab.version) Object.assign(planoGrab, {nombre: g.nombre, version: -1, url: null});
-  if (planoGrab.url && $('g-plano').getAttribute('href') !== planoGrab.url) $('g-plano').setAttribute('href', planoGrab.url);
-  if (p.version !== planoGrab.version && !planoGrab.cargando) cargarPlano(g.nombre, p.version);
+  if (V.barrido) {
+    const l = Math.max(2.5 * dpr, lado);
+    cb.fillStyle = verde; cb.shadowColor = verde; cb.shadowBlur = 6 * dpr;
+    for (const [x, y] of V.barrido.pared) { const [px, py] = P(x / 100, y / 100); cb.fillRect(px, py - l, l, l); }
+    cb.shadowBlur = 0;
+  }
+  if (V.pose) {
+    const [px, py] = P(V.pose.x, V.pose.y);
+    cb.save(); cb.translate(px, py); cb.rotate(-V.pose.yaw); cb.scale(dpr, dpr);
+    cb.fillStyle = 'rgba(22,222,102,.22)'; cb.beginPath(); cb.arc(0, 0, 20, 0, Math.PI * 2); cb.fill();
+    cb.fillStyle = '#fff'; cb.beginPath(); cb.arc(0, 0, 10, 0, Math.PI * 2); cb.fill();
+    cb.fillStyle = color('--navy'); cb.beginPath(); cb.moveTo(3, -5); cb.lineTo(11, 0); cb.lineTo(3, 5); cb.closePath(); cb.fill();
+    cb.restore();
+  }
 }
-async function cargarPlano(nombre, version) {
-  planoGrab.cargando = true;
-  try {
-    const r = await fetch(`/mapas/.grabando.png?v=${version}`);
-    if (r.ok) {
-      const url = URL.createObjectURL(await r.blob()), im = new Image(), viejo = planoGrab.url;
-      im.src = url; await im.decode();                       // decoded before it replaces the one on screen
-      if (planoGrab.nombre === nombre) Object.assign(planoGrab, {version, url});
-      if (viejo) setTimeout(() => URL.revokeObjectURL(viejo), 2000);
-    }
-  } catch (e) { /* Wi-Fi cut: the next state asks again */ } finally { planoGrab.cargando = false; }
-  pintarGrabacion();
-}
+Robot.on('vista_todo', m => {
+  vistaNueva(V.nombre);
+  m.pared.forEach(([x, y]) => V.pared.add(x + ',' + y));
+  m.suelo.forEach(([x, y]) => V.suelo.add(x + ',' + y));
+  V.camino = m.camino.slice();
+  V.lienzo = null; pintarVista();
+});
+Robot.on('vista', m => {
+  const nuevas = [];
+  for (const [x, y] of m.suelo) { const k = x + ',' + y; if (!V.suelo.has(k)) { V.suelo.add(k); if (!V.pared.has(k)) nuevas.push([x, y, false]); } }
+  for (const [x, y] of m.pared) { const k = x + ',' + y; if (!V.pared.has(k)) { V.pared.add(k); nuevas.push([x, y, true]); } }
+  if (m.pose) {
+    const c = V.camino[V.camino.length - 1];
+    if (!c || Math.hypot(m.pose.x - c[0], m.pose.y - c[1]) >= .2) V.camino.push([m.pose.x, m.pose.y]);
+  }
+  Object.assign(V, {pose: m.pose, barrido: m, senal: m.senal, tUlt: performance.now()});
+  pintarVista(nuevas);
+  if ($('v-senal')) { const [cls, txt] = textoSenal(); $('v-senal').textContent = txt; $('v-senal').className = 'senal ' + cls; }
+});
 function conPin(then) { if (S.tech && S.pin) return then(S.pin); askPin(then); }
 function empezarMapeado() {
   const nombre = (S.mapping && S.mapping.nombre || '').trim();
@@ -511,6 +564,9 @@ function renderLayer() {
 let anterior = {};
 Robot.on('estado', e => {
   const prev = anterior; anterior = e; R.estado = e;
+  if (e.modo !== 'grabar' || !e.grabacion) V.nombre = null;                       // the next recording starts its live view empty
+  else if (e.grabacion.nombre !== V.nombre) vistaNueva(e.grabacion.nombre);
+  if (e.grabacion && e.grabacion.fase !== 'quieta' && !V.tGo) V.tGo = performance.now();
   const v = e.viaje;
   const activo = x => !!x && ['en_camino', 'esperando', 'pausado'].includes(x.estado);
   if ((activo(v) || activo(prev.viaje)) && e.ubicacion !== 'ok' && prev.ubicacion === 'ok') S.vioPerdida = true;

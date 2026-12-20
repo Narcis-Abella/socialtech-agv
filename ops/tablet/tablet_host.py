@@ -87,7 +87,7 @@ class App:
         self.clientes = set()
         self.acumulado = vista.Acumulado()
         self._png = {}
-        self._server = self._bucle_t = None
+        self._server = self._bucle_t = self._vista_t = None
 
     # ------------------------------------------------------------------ HTTP
     def _estatico(self, ruta):
@@ -173,6 +173,16 @@ class App:
                 await self._difundir(e)
             await asyncio.sleep(0.1)
 
+    async def _vista_simulada(self):
+        """--simulado: the live view of the replayed recording at 10 Hz, as FAST-LIO2 gives it, on a fixed beat (the state loop's 0.1 s plus its work is slower)."""
+        t = time.monotonic()
+        while True:
+            t += 0.1
+            await asyncio.sleep(max(0.0, t - time.monotonic()))
+            v = self.modos.vista(time.monotonic())
+            if v:
+                self._vista(v)
+
     # ------------------------------------------------------------------ life
     async def iniciar(self):
         if isinstance(self.enlace, enlace.EnlaceRos):
@@ -181,14 +191,17 @@ class App:
         self._server = await serve(self._cliente, "0.0.0.0", self.puerto, process_request=self._http)
         self.puerto = next(iter(self._server.sockets)).getsockname()[1]
         self._bucle_t = asyncio.get_running_loop().create_task(self._bucle())
+        if self.simulado:
+            self._vista_t = asyncio.get_running_loop().create_task(self._vista_simulada())
 
     async def cerrar(self):
         if getattr(self, "_arranque_t", None):
             self._arranque_t.cancel()
-        if self._bucle_t:
-            self._bucle_t.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._bucle_t
+        for tarea in (self._bucle_t, self._vista_t):
+            if tarea:
+                tarea.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await tarea
         if self._server:
             self._server.close()
             await self._server.wait_closed()

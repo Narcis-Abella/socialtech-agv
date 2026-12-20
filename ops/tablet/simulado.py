@@ -97,6 +97,7 @@ class EnlaceFalso:
         self._esperar_hasta = -math.inf
         self._perdida_desde = None
         self.voltios = 25.6
+        self.sin_vista = False
 
     def reiniciar(self):
         self._t0 = self._t = self.reloj()
@@ -165,6 +166,8 @@ class EnlaceFalso:
                 self._ruta, self._viaje = [], None
             elif que == "bateria":
                 self.voltios = 22.9
+            elif que == "sin_vista":
+                self.sin_vista = True
 
     def ultimo(self):
         t = self.reloj()
@@ -197,17 +200,19 @@ class ModosFalsos:
             self._entrar("navegar", self._nombre)
         dt = round(t - self._t0)
         g = {"nombre": self._nombre, "segundos": dt, "fase": "quieta" if t - self._t0 < 5 else "moviendo"} if self._modo == "grabar" else None
-        if g and self.rep:
-            g["plano"] = self._plano(t)
         p = {"mapa": self._nombre, "segundos": dt, "ultima_linea": self.FASES[min(4, int((t - self._t0) / 1.2))]} if self._modo == "procesar" else None
         return {"modo": self._modo, "mapa": self._mapa, "grabacion": g, "procesado": p, "error": self._error}
 
-    def _plano(self, t):
-        rep = self.rep
-        rep.avanzar(max(0.0, t - self._t0 - 5) * repeticion.ACELERADO)
-        return {"version": rep.pasos // repeticion.ACELERADO, "ancho": rep.w, "alto": rep.h, "resolucion": rep.meta["resolucion"], "origen": rep.meta["origen"],
-                "pose": rep.pose, "camino": rep.camino,
-                "nota": "Recorrido completo: pulsa Terminar" if rep.completa else f"Simulación: repite un mapeado real, {repeticion.ACELERADO} veces más rápido"}
+    def _segundos(self, t):
+        """Seconds into the replayed recording: the chair stays still the first 5 s (the still phase), then goes ACELERADO times faster."""
+        return max(0.0, t - self._t0 - 5) * repeticion.ACELERADO
+
+    def vista(self, t):
+        """The live view's message now (vista_mapeo sends one per FAST-LIO2 scan, 10 a second; tablet_host asks at that beat): only with --demo, while
+        recording, 2 s after the start (FAST-LIO2 levelling) and unless the view was cut off on purpose ({"orden": "sim", "que": "sin_vista"})."""
+        if self._modo != "grabar" or not self.rep or t - self._t0 < 2 or getattr(self.enlace, "sin_vista", False):
+            return None
+        return self.rep.barrido(self._segundos(t))
 
     def _entrar(self, modo, mapa=None):
         self._modo, self._mapa, self._t0, self._error = modo, mapa, self.reloj(), None
@@ -220,15 +225,15 @@ class ModosFalsos:
 
     async def grabar(self, nombre):
         self._nombre = nombre
-        if self.rep:
-            self.rep.empezar()
+        if self.enlace is not None:
+            self.enlace.sin_vista = False
         self._entrar("grabar")
 
     async def terminar_grabacion(self, guardar):
         if self._modo != "grabar":
             raise ValueError("No se está grabando ningún recorrido")
-        if guardar and self.rep and self.enlace is not None and self.rep.pose:
-            self.enlace.pose = dict(self.rep.pose)          # the chair is where the recording left it
+        if guardar and self.rep and self.enlace is not None:
+            self.enlace.pose = self.rep.pose_en(self._segundos(self.reloj()))          # the chair is where the recording left it
         self._entrar("procesar" if guardar else "reposo")
 
     async def procesar(self, bolsa, mapa):

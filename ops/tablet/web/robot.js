@@ -1,9 +1,9 @@
 // The tablet's link to the chair: one WebSocket to tablet_host.py (/ws). orden() sends an order and resolves with the server's answer; the "estado",
-// "mapas" and "conexion" events carry what the server pushes. A heartbeat goes every 500 ms while the socket is open: if it stops for 1.5 s during a
+// "mapas", "conexion", "vista" and "vista_todo" (the live view while recording) events carry what the server pushes. A heartbeat goes every 500 ms while the socket is open: if it stops for 1.5 s during a
 // trip, the chair stops (tablet_core.py). The socket reconnects by itself every second.
 'use strict';
 const Robot = (() => {
-  const handlers = {estado: [], mapas: [], conexion: []};
+  const handlers = {estado: [], mapas: [], conexion: [], vista: [], vista_todo: []};
   const pend = new Map();
   let ws = null, id = 0, latido = 0, url = null;
 
