@@ -27,6 +27,7 @@ import modos
 import repeticion
 import simulado as simulado_mod   # `simulado` is also App's flag
 import tablet_core
+import vista
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -80,10 +81,11 @@ class App:
             self.modos = simulado_mod.ModosFalsos(self.raiz, reloj=time.monotonic, enlace=self.enlace, demo=nombre, rep=rep)
         else:
             self.raiz = Path(mapas_dir or Path.home() / "maps")
-            self.enlace = enlace.EnlaceRos()
+            self.enlace = enlace.EnlaceRos(al_vista=self._vista)
             self.modos = modos.Modos(REPO, self.raiz)
         self.tablet = tablet_core.Tablet(self.modos, self.enlace, self.raiz, self.pin, simulado=simulado)
         self.clientes = set()
+        self.acumulado = vista.Acumulado()
         self._png = {}
         self._server = self._bucle_t = None
 
@@ -97,9 +99,6 @@ class App:
 
     def _plano(self, ruta):
         nombre = urllib.parse.unquote(ruta.split("?", 1)[0])[len("/mapas/"):]
-        if nombre == ".grabando.png":                # the plan of the recording under way, only where there is one (--demo)
-            hay = "plano" in (self.modos.estado["grabacion"] or {})
-            return _respuesta(200, self.modos.rep.png(), "image/png") if hay else _respuesta(404, b"not found")
         if not nombre.endswith(".png"):
             return _respuesta(404, b"not found")
         try:
@@ -127,11 +126,17 @@ class App:
     async def _difundir(self, msg):
         await asyncio.gather(*(self._mandar(ws, msg) for ws in list(self.clientes)))
 
+    def _vista(self, msg):
+        """One scan of the live view (vista_mapeo while recording): to every tablet now, and kept for those that connect later."""
+        asyncio.get_running_loop().create_task(self._difundir(self.acumulado.anadir(msg)))
+
     async def _cliente(self, ws):
         self.clientes.add(ws)
         try:
             await self._mandar(ws, self.tablet.mapas_msg())
             await self._mandar(ws, self.tablet.estado())
+            if self.modos.estado["modo"] == "grabar":
+                await self._mandar(ws, self.acumulado.todo())
             async for raw in ws:
                 try:
                     msg = json.loads(raw)
@@ -151,9 +156,13 @@ class App:
             self.clientes.discard(ws)
 
     async def _bucle(self):
-        version, ultimo, t_ultimo = self.tablet.version_mapas, None, 0.0
+        version, ultimo, t_ultimo, grabacion = self.tablet.version_mapas, None, 0.0, None
         while True:
             await self.tablet.tick()
+            g = self.modos.estado["grabacion"] if self.modos.estado["modo"] == "grabar" else None
+            if g and g["nombre"] != grabacion:          # a new recording: the live view starts empty
+                self.acumulado.vaciar()
+            grabacion = g and g["nombre"]
             if self.tablet.version_mapas != version:
                 version = self.tablet.version_mapas
                 await self._difundir(self.tablet.mapas_msg())

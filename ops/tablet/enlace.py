@@ -2,15 +2,16 @@
 The server sends orders and a heartbeat every latido_s; the bridge answers with its state about five times a second (see the README of ops/tablet).
 While the bridge is not there (the container is starting, or the board is not navigating) there is no state and orders are dropped, not queued: a STOP
 queued now and delivered when the next navigation starts would stop a chair nobody is watching. The bridge stops the chair on its own when this link goes
-quiet during a trip, so a dropped STOP is covered."""
+quiet during a trip, so a dropped STOP is covered.
+While recording, vista_mapeo (the live view) speaks on the same port: its lines ({"tipo": "vista", ...}) go to al_vista and are not a state."""
 import asyncio
 import contextlib
 import json
 
 
 class EnlaceRos:
-    def __init__(self, host="127.0.0.1", puerto=8765, latido_s=0.5, reintento_s=1.0):
-        self.host, self.puerto, self.latido_s, self.reintento_s = host, puerto, latido_s, reintento_s
+    def __init__(self, host="127.0.0.1", puerto=8765, latido_s=0.5, reintento_s=1.0, al_vista=None):
+        self.host, self.puerto, self.latido_s, self.reintento_s, self.al_vista = host, puerto, latido_s, reintento_s, al_vista
         self.conectado = False
         self._ultimo = None
         self._writer = None
@@ -56,9 +57,14 @@ class EnlaceRos:
             try:
                 while line := await reader.readline():
                     try:
-                        self._ultimo = json.loads(line)
+                        m = json.loads(line)
                     except ValueError:
                         continue
+                    if isinstance(m, dict) and m.get("tipo") == "vista":
+                        if self.al_vista:
+                            self.al_vista(m)
+                    else:
+                        self._ultimo = m
             except OSError:
                 pass
             finally:

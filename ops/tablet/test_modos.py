@@ -70,9 +70,17 @@ async def settle():
 
 def test_ordenes_exactas():
     assert modos.orden_navegar(REPO, "Planta 0") == ["env", "PROD=1", "NAV=1", "BASE=1", "TABLET=1", "/repo/ops/nav_live.sh", "Planta 0"]
-    assert modos.orden_grabar(REPO, "aula") == ["/repo/ops/record_bag.sh", "aula"]
+    assert modos.orden_grabar(REPO, "aula") == ["env", "VISTA=1", "/repo/ops/record_bag.sh", "aula"]
     assert modos.orden_procesar(REPO, "aula", "Aula") == ["/repo/ops/make_map.sh", "aula", "Aula"]
 
+
+
+def test_bolsas_de_bag_dir(tmp_path, monkeypatch):
+    """The recordings go where ops/record_bag.sh and ops/make_map.sh put and look for them: BAG_DIR when it is set."""
+    monkeypatch.setenv("BAG_DIR", str(tmp_path / "b"))
+    assert modos.Modos(REPO, tmp_path).bolsas == tmp_path / "b"
+    monkeypatch.delenv("BAG_DIR")
+    assert modos.Modos(REPO, tmp_path).bolsas.parts[-2:] == ("rosbags", "records")
 
 def test_grabar_fases_still_go(tmp_path):
     async def run():

@@ -25,7 +25,7 @@ def orden_navegar(repo, mapa):
 
 
 def orden_grabar(repo, nombre):
-    return [f"{repo}/ops/record_bag.sh", nombre]
+    return ["env", "VISTA=1", f"{repo}/ops/record_bag.sh", nombre]   # VISTA: the live view on the tablet while recording
 
 
 def orden_procesar(repo, bolsa, mapa):
@@ -107,7 +107,7 @@ class Modos:
     def __init__(self, repo, mapas, bolsas=None, lanzar=lanzar_en_pty, docker_libre=docker_ps_vacio, reloj=time.monotonic,
                  espera_senal=10.0, espera_docker=30.0):
         self.repo, self.mapas = Path(repo), Path(mapas)
-        self.bolsas = Path(bolsas) if bolsas else Path.home() / "rosbags" / "records"
+        self.bolsas = Path(bolsas or os.environ.get("BAG_DIR") or Path.home() / "rosbags" / "records")   # where ops/record_bag.sh puts them
         self._lanzar, self._docker_libre, self._reloj = lanzar, docker_libre, reloj
         self.espera_senal, self.espera_docker = espera_senal, espera_docker
         self._modo, self._mapa, self._error = "reposo", None, None

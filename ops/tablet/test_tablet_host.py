@@ -10,6 +10,7 @@ from websockets.asyncio.client import connect  # noqa: E402
 
 import simulado  # noqa: E402
 import tablet_host  # noqa: E402
+from test_repeticion import demo  # noqa: E402,F401  (fixture)
 
 
 async def arrancar(tmp_path):
@@ -122,10 +123,69 @@ def test_arranque_reintenta_si_la_navegacion_falla(tmp_path):
     asyncio.run(run())
 
 
-def test_plano_de_la_grabacion_solo_con_demo(tmp_path):
+def test_grabando_png_ya_no_existe(tmp_path, demo):
+    """The plan of a replayed recording is gone: what the tablet draws while recording is the live view (vista), in simulation too."""
+    async def run():
+        app = tablet_host.App(simulado=True, mapas_dir=tmp_path / "maps", puerto=0, demo=demo)
+        await app.iniciar()
+        port = app.puerto
+        await app.modos.grabar("Aula")
+        assert (await asyncio.to_thread(get, port, "/mapas/.grabando.png"))[0] == 404
+        await app.cerrar()
+    asyncio.run(run())
+
+
+def vista(pared, x=0.0):
+    return {"tipo": "vista", "t": 0.0, "pose": {"x": x, "y": 0.0, "yaw": 0.0}, "pared": pared, "suelo": []}
+
+
+async def recibir(ws, tipo, n=40):
+    for _ in range(n):
+        m = json.loads(await asyncio.wait_for(ws.recv(), 3))
+        if m["tipo"] == tipo:
+            return m
+    raise AssertionError(f"no {tipo} in {n} messages")
+
+
+def test_vista_todo_al_conectar(tmp_path):
     async def run():
         app, port = await arrancar(tmp_path)
         await app.modos.grabar("Aula")
-        assert (await asyncio.to_thread(get, port, "/mapas/.grabando.png"))[0] == 404
+        await asyncio.sleep(0.25)       # the first scan comes seconds after the start (the still phase): the server has seen the recording begin
+        app._vista(vista([[100, 0]]))
+        app._vista(vista([[200, 5]], x=1.0))
+        async with connect(f"ws://127.0.0.1:{port}/ws") as ws:
+            t = await recibir(ws, "vista_todo")
+            assert t["pared"] == [[100, 0], [200, 5]] and t["camino"] == [[0.0, 0.0], [1.0, 0.0]]
+        await app.cerrar()
+    asyncio.run(run())
+
+
+def test_vista_se_reenvia(tmp_path):
+    async def run():
+        app, port = await arrancar(tmp_path)
+        await app.modos.grabar("Aula")
+        async with connect(f"ws://127.0.0.1:{port}/ws") as ws:
+            await recibir(ws, "estado")
+            app._vista(vista([[100, 0]]))
+            v = await recibir(ws, "vista")
+            assert v["pared"] == [[100, 0]] and v["senal"] == 1
+        await app.cerrar()
+    asyncio.run(run())
+
+
+def test_nueva_grabacion_vacia(tmp_path):
+    async def run():
+        app, port = await arrancar(tmp_path)
+        await app.modos.grabar("Aula")
+        await asyncio.sleep(0.25)
+        app._vista(vista([[100, 0]]))
+        await app.modos.terminar_grabacion(False)
+        await asyncio.sleep(0.25)
+        await app.modos.grabar("Aula2")
+        await asyncio.sleep(0.25)
+        async with connect(f"ws://127.0.0.1:{port}/ws") as ws:
+            t = await recibir(ws, "vista_todo")
+            assert t["pared"] == [] and t["camino"] == []
         await app.cerrar()
     asyncio.run(run())

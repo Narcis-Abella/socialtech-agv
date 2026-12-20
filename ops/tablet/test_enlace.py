@@ -50,3 +50,31 @@ def test_sin_bridge_no_hay_estado_y_reintenta():
         e.enviar({"orden": "parar"})            # dropped, not queued for later: a stale stop must not fire minutes after
         await e.cerrar()
     asyncio.run(run())
+
+
+def test_vista_va_aparte():
+    """vista_mapeo (the live view while recording) speaks on the same port: its lines go to al_vista and never become the bridge's state."""
+    async def run():
+        vistas = []
+
+        async def bridge(reader, writer):
+            writer.write(json.dumps({"tipo": "vista", "t": 1.0, "pose": None, "pared": [[0, 0]], "suelo": []}).encode() + b"\n")
+            writer.write(json.dumps({"ubicacion": "ok", "motivo": "confirmed", "pose": None, "viaje": None, "bateria": None, "parada": False}).encode() + b"\n")
+            await writer.drain()
+            while await reader.readline():
+                pass
+            writer.close()
+
+        srv = await asyncio.start_server(bridge, "127.0.0.1", 0)
+        e = enlace.EnlaceRos("127.0.0.1", srv.sockets[0].getsockname()[1], latido_s=0.05, reintento_s=0.05, al_vista=vistas.append)
+        e.iniciar()
+        for _ in range(100):
+            if e.ultimo():
+                break
+            await asyncio.sleep(0.01)
+        assert [v["tipo"] for v in vistas] == ["vista"]
+        assert e.ultimo()["ubicacion"] == "ok"
+        await e.cerrar()
+        srv.close()
+        await srv.wait_closed()
+    asyncio.run(run())
