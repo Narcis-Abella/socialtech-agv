@@ -24,14 +24,15 @@ screen on, but browsers only grant it to https pages or localhost, and the board
 | `enlace.py` | TCP link to `tablet_bridge` on 127.0.0.1:8765, one JSON object per line |
 | `mapas.py`, `lugares.py` | `~/maps/<map>/` as the tablet sees it, and its named places (`places.yaml`) |
 | `simulado.py` | The fake chair and the demo floor of `--simulado` |
-| `repeticion.py` | `--demo`: the trajectory of a real mapping run, the plan uncovered along it, and trips planned on that plan |
+| `repeticion.py` | `--demo`: the trajectory of a real mapping run, the scans of the live view cast over its plan, and trips planned on that plan |
+| `vista.py` | What is kept of the live view while recording: every cell seen and the path, for tablets that connect late |
 | `web/` | The tablet's page |
 
 ## Protocol
 
 Tablet to server, `{"orden": …, "id": optional, …}`: `ir_a {lugar}`, `pausar`, `seguir`, `cancelar`, `parar`, `soltar_parada`, `latido` (every 0.5 s),
 `empezar_mapeado {nombre, pin}`, `terminar_mapeado`, `descartar_mapeado`, `guardar_lugar {nombre}` (the chair's pose now), `borrar_lugar {nombre}`,
-`usar_mapa {mapa}`, `borrar_mapa {mapa, pin}`, and with `--simulado` only `sim {que: obstaculo | perdida | bateria}`.
+`usar_mapa {mapa}`, `borrar_mapa {mapa, pin}`, and with `--simulado` only `sim {que: obstaculo | perdida | bateria | sin_vista}`.
 
 Server to tablet: `{"tipo": "respuesta", "id", "ok", "error"}` for each order with an id (the error is the sentence the tablet shows), `{"tipo": "mapas",
 "mapas": [{nombre, fecha, ancho, alto, resolucion, origen, lugares}]}` on connect and when maps or places change, and `{"tipo": "estado", modo, mapa, ros,
@@ -40,8 +41,12 @@ ubicacion (ok | ubicandose | perdida | desconocida), motivo, pose, viaje, bateri
 Server to bridge: `{"orden": "ir_a", x, y, yaw}`, `cancelar`, `parar`, `soltar_parada`, `latido` (every 0.5 s). Bridge to server, about five times a second:
 `{ubicacion, motivo, pose, viaje, bateria, parada}`.
 
-`grabacion.plano` (`{version, ancho, alto, resolucion, origen, pose, camino, nota}`, with the picture at `/mapas/.grabando.png`) is the plan growing during a recording.
-Only `--simulado --demo` sends it today: on the robot `record_bag.sh` records and nothing builds a plan until `make_map.sh`, so the tablet shows the clock alone.
+The live view while recording: `record_bag.sh` runs with `VISTA=1`, and `vista_mapeo` (`socialtech_tablet`, next to FAST-LIO2) speaks on the bridge's port,
+one line per scan: `{"tipo": "vista", t, pose: {x, y, yaw} | null, pared: [[x_cm, y_cm], …], suelo: [[x_cm, y_cm], …]}`, the 5 cm cells (lower-left corner)
+of the scan's walls (0.10-1.80 m, the band of the 2D map) and floor, in FAST-LIO2's world levelled with the still phase's IMU. The server passes each one on
+at once with `senal` (scans in the last second), and sends `{"tipo": "vista_todo", pared, suelo, camino}` (everything seen, a path point every 20 cm) to a
+tablet that connects mid-recording. A new recording starts empty. It is a preview: the map is `make_map.sh`'s, afterwards. `--simulado --demo` makes the
+same messages from a real run's trajectory, with rays cast over its plan.
 
 ## Tests
 

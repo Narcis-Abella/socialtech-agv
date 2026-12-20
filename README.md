@@ -63,6 +63,10 @@ Unset = the default; `0`, `false`, `no`, `off` mean off (`src/bringup/socialtech
 | `OVERLAY=1`, `STALE_IMAGE_OK=1` | off | See above |
 | `PEER`, `DDS_IFACE`, `ROS_DOMAIN_ID` | none, route to `PEER` or `lo`, 53 | The laptop's address for rviz2 and the interface towards it; without `PEER` DDS stays on loopback |
 
+`ops/record_bag.sh` has one flag, normalised the same way: `VISTA=1` (off by default; the tablet sets it) also runs FAST-LIO2 and `socialtech_tablet`'s
+`vista_mapeo` while recording, for the tablet's live view. Both run below the recorder's priority (`nice -n 10`) and in the background: if they die, the
+recording goes on. `SENSOR_H` (the IMU's height for that view) defaults to the newest map's `sensor_height_m` in `MAP_DIR`, else 0.53 m.
+
 ## Images
 
 | Stage | Contents |
