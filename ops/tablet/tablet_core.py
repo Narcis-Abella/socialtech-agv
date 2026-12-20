@@ -17,6 +17,7 @@ import mapas
 
 MAX_NOMBRE_MAPA = 40
 SIN_LATIDO_S = 1.5
+ANUNCIO_S = 1.0          # the bridge reports every 0.2 s: a trip just ordered is shown under way this long without its first report
 EN_MARCHA = ("en_camino", "esperando")
 ERROR_SIN_TABLET = "Se perdió la conexión con la tablet: silla parada"
 ARGS = {"ir_a": ("lugar",), "empezar_mapeado": ("nombre", "pin"), "guardar_lugar": ("nombre",), "borrar_lugar": ("nombre",),
@@ -47,6 +48,7 @@ class Tablet:
         self._error = None
         self._visto_en_marcha = False   # the bridge reported this trip under way at least once
         self._mapa_viaje = None
+        self._t_viaje = None            # when the trip was ordered, until the bridge first reports one
         self._ultimo_mapa = (self.raiz / ".ultimo").read_text().strip() if (self.raiz / ".ultimo").exists() else None
 
     # ------------------------------------------------------------------ state
@@ -60,9 +62,9 @@ class Tablet:
         if self._lugar is None:
             return None
         if self._pausado or v is None:
-            if not self._pausado:
+            if not self._pausado and (self._t_viaje is None or self.reloj() - self._t_viaje > ANUNCIO_S):
                 return None
-            return {"lugar": self._lugar, "estado": "pausado", "metros_restantes": None, "segundos_restantes": None, "ruta": []}
+            return {"lugar": self._lugar, "estado": "pausado" if self._pausado else "en_camino", "metros_restantes": None, "segundos_restantes": None, "ruta": []}
         return {"lugar": self._lugar, "estado": v["estado"], "metros_restantes": v.get("metros_restantes"),
                 "segundos_restantes": v.get("segundos_restantes"), "ruta": v.get("ruta", [])}
 
@@ -72,6 +74,8 @@ class Tablet:
             self._lugar, self._pausado, self._visto_en_marcha = None, False, False     # a trip belongs to one navigation run on one map
             return
         v = self._bridge().get("viaje")
+        if v is not None:
+            self._t_viaje = None
         if self._lugar is not None and not self._pausado:
             if v is not None and v.get("estado") in EN_MARCHA:
                 self._visto_en_marcha = True
@@ -148,7 +152,8 @@ class Tablet:
             raise Rechazo("Ese lugar no está en el mapa activo")
         self.enlace.enviar({"orden": "ir_a", "x": sitio["x"], "y": sitio["y"], "yaw": sitio["yaw"]})
         self._lugar, self._pausado, self._visto_en_marcha, self._mapa_viaje = lugar, False, False, mapa
-        self._t_latido, self._parada_por_latido = self.reloj(), False
+        self._t_latido = self._t_viaje = self.reloj()
+        self._parada_por_latido = False
         if self._error == ERROR_SIN_TABLET:
             self._error = None
 

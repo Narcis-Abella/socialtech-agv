@@ -327,6 +327,21 @@ def test_viaje_llegado_no_revive_como_pausado(tmp_path):
     assert t.estado()["viaje"] is None
 
 
+def test_viaje_aceptado_se_ve_antes_de_que_lo_anuncie_el_bridge(tmp_path):
+    """The real bridge reports a new trip some tenths after the order: no "no trip" in between, or the tablet leaves the trip screen. Not for ever either."""
+    t, enlace, _, reloj = setup(tmp_path)
+    orden(t, "ir_a", lugar="Laboratorio")
+    reloj.t = 0.3
+    assert t.estado()["viaje"] == {"lugar": "Laboratorio", "estado": "en_camino", "metros_restantes": None, "segundos_restantes": None, "ruta": []}
+    en_camino(enlace)
+    orden(t, "pausar")
+    enlace.state = {**enlace.state, "viaje": None}
+    orden(t, "seguir")
+    assert t.estado()["viaje"]["estado"] == "en_camino"
+    reloj.t = 2.0
+    assert t.estado()["viaje"] is None
+
+
 def test_salir_de_navegar_olvida_el_viaje(tmp_path):
     """A trip belongs to one navigation run on one map: recording a new map, or switching maps, ends it."""
     t, enlace, modos, _ = setup(tmp_path)
