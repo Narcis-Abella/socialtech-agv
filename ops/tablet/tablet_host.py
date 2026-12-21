@@ -88,7 +88,6 @@ class App:
         self.tablet = tablet_core.Tablet(self.modos, self.enlace, self.raiz, self.pin, simulado=simulado)
         self.clientes = set()
         self.acumulado = vista.Acumulado()
-        self._png = {}
         self._server = self._bucle_t = self._vista_t = None
 
     # ------------------------------------------------------------------ HTTP
@@ -107,11 +106,7 @@ class App:
             d = mapas.carpeta(self.raiz, nombre[:-4])
         except ValueError:
             return _respuesta(404, b"not found")
-        pgm = d / "map.pgm"
-        clave = (str(pgm), pgm.stat().st_mtime)
-        if clave not in self._png:
-            self._png = {clave: mapas.pgm_a_png(pgm.read_bytes())}
-        return _respuesta(200, self._png[clave], "image/png")
+        return _respuesta(200, mapas.plano(d)[0], "image/png")
 
     def _http(self, connection, request):
         if request.path.split("?", 1)[0] == "/ws":

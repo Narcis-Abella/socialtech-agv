@@ -93,8 +93,11 @@ const num = (v, d = 1) => Number(v).toLocaleString('es-ES', {minimumFractionDigi
 
 // ------------------------------------------------------------------ the plan
 function mapaSVG(m, {sel = null, clickable = false, ruta = null, toque = false, tu = null} = {}) {
-  const W = m.ancho, H = m.alto, k = Math.max(W, H) / 1000, res = m.resolucion, [ox, oy] = m.origen;
+  const W = m.ancho, H = m.alto, res = m.resolucion, [ox, oy] = m.origen;
   const P = (x, y) => [(x - ox) / res, H - (y - oy) / res];
+  let [x0, y0, x1, y1] = m.encuadre ? [m.encuadre[0], m.encuadre[1], m.encuadre[0] + m.encuadre[2], m.encuadre[1] + m.encuadre[3]] : [0, 0, W, H];
+  for (const p of m.lugares) { const [px, py] = P(p.x, p.y), d = 1 / res; [x0, y0, x1, y1] = [Math.min(x0, px - d), Math.min(y0, py - d), Math.max(x1, px + d), Math.max(y1, py + d)]; }
+  const k = Math.max(x1 - x0, y1 - y0) / 1000;    // the server's frame (the building, stray specks left out), grown to hold every place
   const pins = m.lugares.map((p, i) => {
     const [px, py] = P(p.x, p.y);
     return `<g class="pin ${p.nombre === sel ? 'sel' : ''}" ${clickable ? `onclick="pickPlace(${i})"` : ''} transform="translate(${px} ${py}) scale(${k})"><circle r="11"/><text y="-20">${esc(p.nombre)}</text></g>`;
@@ -112,7 +115,7 @@ function mapaSVG(m, {sel = null, clickable = false, ruta = null, toque = false, 
   }
   let yo = '';
   if (tu) { const [px, py] = P(tu.x, tu.y); yo = `<g class="pin sel tu" transform="translate(${px} ${py}) scale(${k})"><circle r="13"/><text y="-22">Tú</text></g>`; }
-  return `<svg class="map" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" ${toque ? 'onclick="tocarPlano(evt)"' : ''}><image class="plano" href="/mapas/${encodeURIComponent(m.nombre)}.png" x="0" y="0" width="${W}" height="${H}"/>${lin}${pins}${rob}${yo}</svg>`;
+  return `<svg class="map" viewBox="${x0} ${y0} ${x1 - x0} ${y1 - y0}" preserveAspectRatio="xMidYMid meet" ${toque ? 'onclick="tocarPlano(evt)"' : ''}><clipPath id="marco"><rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/></clipPath><image class="plano" clip-path="url(#marco)" href="/mapas/${encodeURIComponent(m.nombre)}.png" x="0" y="0" width="${W}" height="${H}"/>${lin}${pins}${rob}${yo}</svg>`;
 }
 function lugarCercano(m, pose, maxM = 3) {
   if (!m || !pose) return null;
@@ -274,7 +277,8 @@ async function seguirTrasPerderse() { S.vioPerdida = false; await ord('seguir');
 // ------------------------------------------------------------------ calling the chair (/llamar)
 function viewLlamar() {
   const m = activeMap(), s = silla(), v = viaje();
-  if (!m || !s) return `<div class="pad"><h2>Llamar a la silla</h2><p class="mute" style="font-size:17px">${!R.conectado ? 'No hay conexión con la silla.' : esc((s && s.motivo) || 'La silla no tiene ningún mapa activo.')}</p></div>`;
+  if (!m || !s) return `<div class="goto llamar sinmapa"><div class="side"><h2>Ahora no se puede llamar</h2><p class="mute">${!R.conectado ? 'No hay conexión con la silla.' : esc((s && s.motivo) || 'La silla no tiene ningún mapa activo.')}</p>
+    <button class="btn pri huge" disabled>Llamar a la silla aquí</button></div></div>`;
   const mia = miLlamada(), {punto, est} = S.llamar;
   const llegaria = !punto ? '' : est && est.error ? `<p class="why">${esc(est.error)}</p>` : est && est.segundos != null ? `<p class="tiempo">Llegaría a ti en ${fmtMin(est.segundos)}</p>` : '';
   let h;

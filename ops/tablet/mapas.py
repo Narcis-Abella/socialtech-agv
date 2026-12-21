@@ -61,8 +61,65 @@ def _chunk(kind, data):
 _GA = bytes([0, 255]) * 90 + bytes([128, 50]) * (206 - 90) + bytes([255, 0]) * (256 - 206)
 
 
+GRUPO_MIN_M = 5.0      # metres of wall in a group: the live view's rule for stray cells (web/tablet.js, GRUPO_MIN: 100 cells of 5 cm)
+MARGEN_M = 0.5
+
+
+def limpiar(w, h, data, res):
+    """(pixels, frame) of the plan as the tablet draws it. Walls in groups of fewer than GRUPO_MIN_M (5 cm cells under 10 cm apart, as in the live view:
+    reflections, things seen through a window) become free space, and the frame is [x, y, w, h] in pixels around the walls left, MARGEN_M wider
+    (None with no wall). Only the picture: Nav2 and rutas.py read map.pgm as it is."""
+    f = max(1, round(0.05 / res))                 # pixels per 5 cm cell
+    celdas = {}
+    for i, p in enumerate(data):
+        if p <= 89:
+            celdas.setdefault((i % w // f, i // w // f), []).append(i)
+    vistas, sueltas = set(), []
+    for c in celdas:
+        if c in vistas:
+            continue
+        grupo, pila = [c], [c]
+        vistas.add(c)
+        while pila:
+            x, y = pila.pop()
+            for n in ((x + dx, y + dy) for dx in range(-2, 3) for dy in range(-2, 3)):
+                if n in celdas and n not in vistas:
+                    vistas.add(n)
+                    grupo.append(n)
+                    pila.append(n)
+        if len(grupo) * f * res < GRUPO_MIN_M:        # a cell is 5 cm of wall
+            sueltas += grupo
+    out = bytearray(data)
+    for c in sueltas:
+        for i in celdas.pop(c):
+            out[i] = 254
+    if not celdas:
+        return bytes(out), None
+    m = round(MARGEN_M / res)
+    x0, y0 = max(0, min(x for x, _ in celdas) * f - m), max(0, min(y for _, y in celdas) * f - m)
+    x1, y1 = min(w, (max(x for x, _ in celdas) + 1) * f + m), min(h, (max(y for _, y in celdas) + 1) * f + m)
+    return bytes(out), [x0, y0, x1 - x0, y1 - y0]
+
+
+_planos = {}       # map.pgm -> (mtime, png, frame): cleaning a plan takes a fraction of a second, once per map
+
+
+def plano(d):
+    """(PNG, frame) of the map in folder d, cleaned by limpiar."""
+    pgm = Path(d) / "map.pgm"
+    t = pgm.stat().st_mtime_ns
+    if _planos.get(str(pgm), (None,))[0] != t:
+        w, h, data = leer_pgm(pgm.read_bytes())
+        limpio, caja = limpiar(w, h, data, leer_yaml(Path(d) / "map.yaml")["resolucion"])
+        _planos[str(pgm)] = (t, _png(w, h, limpio), caja)
+    return _planos[str(pgm)][1:]
+
+
 def pgm_a_png(pgm):
-    w, h, data = leer_pgm(pgm)
+    return _png(*leer_pgm(pgm))
+
+
+def _png(w, h, data):
     table = [_GA[2 * p:2 * p + 2] for p in range(256)]
     rows = b"".join(b"\x00" + b"".join(table[p] for p in data[r * w:(r + 1) * w]) for r in range(h))
     return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 4, 0, 0, 0))
@@ -91,10 +148,11 @@ def listar(raiz):
         try:
             meta = leer_yaml(d / "map.yaml")
             w, h, _ = leer_pgm((d / "map.pgm").read_bytes())
+            caja = plano(d)[1]
         except (ValueError, IndexError, KeyError, OSError):
             continue          # a broken map is not offered; the folder stays for whoever looks at it
         out.append({"nombre": d.name, "fecha": time.strftime("%Y-%m-%d", time.localtime((d / "map.yaml").stat().st_mtime)),
-                    "ancho": w, "alto": h, "resolucion": meta["resolucion"], "origen": meta["origen"], "lugares": lugares.leer(d)})
+                    "ancho": w, "alto": h, "resolucion": meta["resolucion"], "origen": meta["origen"], "encuadre": caja, "lugares": lugares.leer(d)})
     return out
 
 

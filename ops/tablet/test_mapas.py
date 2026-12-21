@@ -67,6 +67,31 @@ def test_pgm_a_png_libre_transparente_muro_opaco():
     assert _pixels(mapas.pgm_a_png(raw)) == b"\x00" + bytes([0, 255, 0, 255, 128, 50, 255, 0])
 
 
+def test_limpiar_quita_lo_suelto_y_encuadra_el_edificio():
+    """A 10 x 5 m plan at 5 cm: a 5 x 3 m room (16 m of wall) and, far to its right, a stray 15 x 15 cm speck (a reflection)."""
+    w, h = 200, 100
+    px = bytearray([254]) * (w * h)
+    for c in range(20, 121):
+        px[20 * w + c] = px[80 * w + c] = 0
+    for r in range(20, 81):
+        px[r * w + 20] = px[r * w + 120] = 0
+    for r in range(45, 48):
+        for c in range(180, 183):
+            px[r * w + c] = 0
+    limpio, caja = mapas.limpiar(w, h, bytes(px), 0.05)
+    assert limpio[46 * w + 181] == 254 and limpio[20 * w + 50] == 0      # the speck goes, the room stays
+    assert caja == [10, 10, 121, 81]                                       # the room's walls and 0.5 m around them, not the speck
+
+
+def test_limpiar_un_plano_sin_paredes():
+    assert mapas.limpiar(3, 2, bytes([205]) * 6, 0.05) == (bytes([205]) * 6, None)
+
+
+def test_listar_da_el_encuadre(tmp_path):
+    make_map(tmp_path, "Sala")
+    assert mapas.listar(tmp_path)[0]["encuadre"] is None                  # all unknown: nothing to frame, the page shows the whole plan
+
+
 def test_pgm_a_png_rechaza_lo_que_no_es_p5():
     with pytest.raises(ValueError):
         mapas.pgm_a_png(b"P2\n1 1\n255\n0\n")
