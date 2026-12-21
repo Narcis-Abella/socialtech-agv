@@ -10,8 +10,8 @@ python3 ops/tablet/tablet_host.py --simulado --demo ~/maps/MAP      # the same o
 ~/venv-ops/bin/python3 ops/tablet/tablet_host.py        # the board (normally the systemd unit host/socialtech-tablet.service)
 ```
 
-`--simulado` needs no board, ROS or docker (`simulado.py`). On the board it needs `websockets==15.0.1` in `~/venv-ops` (`host/setup_host.sh` installs it with
-`TABLET=1` in `robot.conf`). The PIN for mapping and deleting maps is `TABLET_PIN` (default 1234).
+`--simulado` needs no board, ROS or docker (`simulado.py`), only `websockets` and numpy. On the board it needs `websockets==15.0.1` in `~/venv-ops`
+(`host/setup_host.sh` installs it with `TABLET=1` in `robot.conf`; numpy comes from the system, as for `bag_check`). The PIN for mapping and deleting maps is `TABLET_PIN` (default 1234).
 
 On the iPad set Auto-Lock to Never (Settings, Display & Brightness). A locked iPad stops its heartbeat and that stops the chair; the page asks to keep the
 screen on, but browsers only grant it to https pages or localhost, and the board serves plain http.
@@ -46,8 +46,8 @@ one line per scan: `{"tipo": "vista", t, pose: {x, y, yaw} | null, pared: [[x_cm
 of the scan's walls (0.10-1.80 m, the band of the 2D map) and floor, in FAST-LIO2's world levelled with the still phase's IMU. The server passes each one on
 at once with `senal` (scans in the last second) and `giro`, and sends `{"tipo": "vista_todo", pared, suelo, camino, giro}` (everything seen, a path point
 every 20 cm) to a tablet that connects mid-recording. `giro` (degrees, counterclockwise) turns the drawing so the walls are straight and the plan
-landscape, as `make_map.sh` will turn the map (`vista.giro`, every 3 s in a thread, from up to 1,500 wall cells; it keeps its quarter turn while the plan is
-about as tall as wide). A new recording starts empty. It is a preview: the map is `make_map.sh`'s, afterwards. `--simulado --demo` makes the
+landscape, as `make_map.sh` will turn the map (`vista.giro`, every 3 s in a thread, from every wall cell; a turn only 2 % straighter than the one in use
+does not move the view, and it keeps its quarter turn while the plan is about as tall as wide). A new recording starts empty. It is a preview: the map is `make_map.sh`'s, afterwards. `--simulado --demo` makes the
 same messages from a real run's trajectory, with rays cast over its plan.
 
 ## Tests

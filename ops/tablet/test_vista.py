@@ -101,3 +101,16 @@ def test_giro_no_da_bandazos():
     assert abs(vista.giro(casi_cuadrado)) < 0.5
     assert abs(vista.giro(casi_cuadrado, actual=90.0) - 90) < 0.5
     assert abs(vista.giro(rectangulo(10, 6, 0), actual=90.0)) < 0.5      # clearly wider than tall again: back to no turn
+
+
+def test_muestra_usa_todas_las_paredes():
+    """A random 1,500 of 20,000 wall cells gave turns 15 degrees apart on the same cells (board, 21/12): every wall cell counts, up to GIRO_PTS."""
+    a = vista.Acumulado(Reloj())
+    a.anadir(msg(pared=[(x, y) for x in range(0, 1000, 5) for y in range(0, 500, 5)]))
+    assert len(a.muestra()) == 20000 and a.muestra() == a.muestra()
+
+
+def test_giro_casi_igual_no_mueve_la_vista():
+    """A turn barely straighter than the one in use (within GIRO_MARGEN) is not worth redrawing the view for."""
+    assert vista.giro(rectangulo(10, 6, 0.5), actual=0.0) == 0.0
+    assert abs(vista.giro(rectangulo(10, 6, 20), actual=0.0) + 20) < 0.5         # clearly straighter: it turns
