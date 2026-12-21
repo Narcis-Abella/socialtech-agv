@@ -13,7 +13,7 @@ import mapas
 DESCONOCIDO, LIBRE = 205, 206       # map.pgm as pgm_a_png reads it: below 90 a wall, from 206 free
 ACELERADO = 4                       # recording seconds per second
 ALCANCE_M, RAYOS = 8.0, 180
-RADIO_M = 0.35                      # half the Tracer's length
+RADIO_M = 0.29                      # half the Tracer's width (Nav2's footprint is 0.70 x 0.58 m): it goes through a door forwards
 
 
 class Repeticion:

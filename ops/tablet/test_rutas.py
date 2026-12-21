@@ -27,6 +27,14 @@ def test_rodea_la_pared():
     assert r.ruta((2.0, 1.0), (8.0, 1.0))[-1] == (8.0, 1.0)
 
 
+def test_cabe_por_una_puerta_algo_mas_ancha_que_ella():
+    """The Tracer is 0.58 m wide (Nav2's footprint): a 0.70 m door lets it through; a 0.50 m one does not."""
+    def con_puerta(ancho):
+        return rutas.Rutas(*plano(muros=[(4.95, 0.0, 5.05, 3.0 - ancho / 2), (4.95, 3.0 + ancho / 2, 5.05, 6.0)]))
+    assert con_puerta(0.70).metros((2.0, 3.0), (8.0, 3.0)) is not None
+    assert con_puerta(0.50).metros((2.0, 3.0), (8.0, 3.0)) is None
+
+
 def test_punto_en_la_pared_se_acerca():
     r = rutas.Rutas(*plano(muros=PARED_A_MEDIAS))
     p = r.punto_libre((5.0, 1.0))
