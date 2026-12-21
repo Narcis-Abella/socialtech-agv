@@ -5,6 +5,7 @@ import math
 import mapas
 import pytest
 import repeticion
+import rutas
 import simulado
 
 RES, W, H = 0.05, 170, 90           # 8.5 x 4.5 m, origin (-0.25, -0.25): rooms x 0..4 and 4..8, a wall at x = 4 with a door at y 3..4
@@ -16,6 +17,10 @@ class Reloj:
     def __call__(self):
         return self.t
 
+
+
+def rutas_de(rep):
+    return rutas.Rutas(rep.meta, rep.w, rep.h, rep.plano, [p[1:3] for p in rep.poses])
 
 def celda(x, y):
     return (H - 1 - int((y + 0.25) / RES)) * W + int((x + 0.25) / RES)
@@ -60,7 +65,7 @@ def test_barrido_no_ve_a_traves_del_muro(demo):
 
 def test_ruta_pasa_por_la_puerta(demo):
     rep = repeticion.Repeticion(demo)
-    ruta = [(1.0, 1.0)] + repeticion.Rutas(rep).ruta((1.0, 1.0), (7.0, 1.0))
+    ruta = [(1.0, 1.0)] + rutas_de(rep).ruta((1.0, 1.0), (7.0, 1.0))
     assert ruta[-1] == (7.0, 1.0)
     for a, b in zip(ruta, ruta[1:]):
         for i in range(101):
@@ -76,9 +81,9 @@ def test_por_donde_paso_el_robot_hay_paso(demo):
             img[base + r * W + c] = 0
     (demo / "map.pgm").write_bytes(bytes(img))
     with pytest.raises(ValueError):
-        repeticion.Rutas(repeticion.Repeticion(demo)).ruta((1.0, 1.0), (7.0, 1.0))
+        rutas_de(repeticion.Repeticion(demo)).ruta((1.0, 1.0), (7.0, 1.0))
     (demo / "vs" / "run" / "alidarState.txt").write_text("".join(f"{i / 10} 2.5 {-i / 20} 0 0 0 0 1 0 0\n" for i in range(101)))      # (1, 3.5) to (6, 3.5) in the map
-    assert repeticion.Rutas(repeticion.Repeticion(demo)).ruta((1.0, 1.0), (7.0, 1.0))[-1] == (7.0, 1.0)
+    assert rutas_de(repeticion.Repeticion(demo)).ruta((1.0, 1.0), (7.0, 1.0))[-1] == (7.0, 1.0)
 
 
 def test_grabar_con_demo(demo, tmp_path):
@@ -86,7 +91,7 @@ def test_grabar_con_demo(demo, tmp_path):
         raiz = tmp_path / "maps"
         nombre, rep, r = simulado.copiar_demo(raiz, demo), repeticion.Repeticion(demo), Reloj()
         assert [p["nombre"] for p in mapas.listar(raiz)[0]["lugares"]] == ["Fondo"]
-        e = simulado.EnlaceFalso(r, rep.poses[0][1:], repeticion.Rutas(rep).ruta)
+        e = simulado.EnlaceFalso(r, rep.poses[0][1:], rutas_de(rep).ruta)
         m = simulado.ModosFalsos(raiz, reloj=r, enlace=e, demo=nombre, rep=rep)
         await m.grabar("Nuevo")
         assert "plano" not in m.estado["grabacion"]
@@ -103,7 +108,7 @@ def test_vista_simulada(demo, tmp_path):
     async def run():
         raiz = tmp_path / "maps"
         nombre, rep, r = simulado.copiar_demo(raiz, demo), repeticion.Repeticion(demo), Reloj()
-        e = simulado.EnlaceFalso(r, rep.poses[0][1:], repeticion.Rutas(rep).ruta)
+        e = simulado.EnlaceFalso(r, rep.poses[0][1:], rutas_de(rep).ruta)
         m = simulado.ModosFalsos(raiz, reloj=r, enlace=e, demo=nombre, rep=rep)
         assert m.vista(r()) is None                                                    # not recording
         await m.grabar("Nuevo")

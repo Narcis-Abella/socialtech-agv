@@ -25,6 +25,7 @@ import enlace
 import mapas
 import modos
 import repeticion
+import rutas
 import simulado as simulado_mod   # `simulado` is also App's flag
 import tablet_core
 import vista
@@ -78,7 +79,7 @@ class App:
             nombre = simulado_mod.copiar_demo(self.raiz, demo) if demo else simulado_mod.crear_mapa_demo(self.raiz)
             if not (self.raiz / ".ultimo").exists():
                 (self.raiz / ".ultimo").write_text(nombre + "\n")
-            self.enlace = simulado_mod.EnlaceFalso(time.monotonic, rep.poses[0][1:], repeticion.Rutas(rep).ruta, acelerado=2) if rep else simulado_mod.EnlaceFalso(time.monotonic)
+            self.enlace = simulado_mod.EnlaceFalso(time.monotonic, rep.poses[0][1:], rutas.Rutas(rep.meta, rep.w, rep.h, rep.plano, [p[1:3] for p in rep.poses]).ruta, acelerado=2) if rep else simulado_mod.EnlaceFalso(time.monotonic)
             self.modos = simulado_mod.ModosFalsos(self.raiz, reloj=time.monotonic, enlace=self.enlace, demo=nombre, rep=rep)
         else:
             self.raiz = Path(mapas_dir or Path.home() / "maps")
