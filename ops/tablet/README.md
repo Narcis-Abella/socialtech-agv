@@ -47,7 +47,7 @@ Tablet to server, `{"orden": …, "id": optional, …}`: `ir_a {lugar}`, `pausar
 `empezar_mapeado {nombre, pin}`, `terminar_mapeado`, `descartar_mapeado`, `guardar_lugar {nombre}` (the chair's pose now), `borrar_lugar {nombre}`,
 `usar_mapa {mapa}`, `borrar_mapa {mapa, pin}`, the call page's `estimar {x, y}` (the answer adds `segundos` or the `motivo` there is none),
 `llamar {x, y, aparato}` and `cancelar_llamada {aparato}` (`aparato`: the device's own id), the chair tablet's `dejar_libre`, and with `--simulado` only
-`sim {que: obstaculo | perdida | bateria | sin_vista}`.
+`sim {que: obstaculo | perdida | bateria | sin_vista | fallo}`.
 
 Server to tablet: `{"tipo": "respuesta", "id", "ok", "error"}` for each order with an id (the error is the sentence the tablet shows), `{"tipo": "mapas",
 "mapas": [{nombre, fecha, ancho, alto, resolucion, origen, lugares}]}` on connect and when maps or places change, and `{"tipo": "estado", modo, mapa, ros,

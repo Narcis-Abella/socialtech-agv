@@ -54,7 +54,7 @@ const S = {
 // /llamar: the same page on another device (a phone), to call the chair to where you are. It draws only the call view.
 const LLAMAR = location.pathname === '/llamar';
 if (LLAMAR) { S.view = 'llamar'; document.title = 'Llamar a la silla'; }
-S.llamar = {punto: null, est: null};      // where you tapped (metres) and what the server estimated for it
+S.llamar = {punto: null, est: null, aviso: null};      // where you tapped (metres), what the server estimated for it, and why your last call ended
 let APARATO = null;
 function aparato() {                       // this device's id: the server tells "your call" from someone else's
   if (APARATO) return APARATO;
@@ -243,7 +243,7 @@ function viewTravel() {
       <div class="row"><button class="btn pri" onclick="acabarViaje('goto')">Ir a otro sitio</button><button class="btn" onclick="acabarViaje('home')">Inicio</button></div>
       <button class="btn ghost" onclick="dejarLibre('home')">Dejar la silla libre</button></div>`;
   } else if (v.estado === 'fallido') {
-    card = `<div class="trip"><h2 style="font-size:26px">No he podido llegar a ${esc(v.lugar)}</h2><p class="mute">Puede que el camino esté bloqueado.</p>
+    card = `<div class="trip"><h2 style="font-size:26px">${v.tipo === 'llamada' ? 'No he podido llegar hasta quien me llamó' : `No he podido llegar a ${esc(v.lugar)}`}</h2><p class="mute">Puede que el camino esté bloqueado.</p>
       <div class="row"><button class="btn pri" onclick="ord('seguir')">Intentarlo otra vez</button><button class="btn danger" onclick="acabarViaje('goto')">Cancelar</button></div></div>`;
   } else {
     if (v.metros_restantes != null) S.maxMetros = Math.max(S.maxMetros, v.metros_restantes);
@@ -295,7 +295,7 @@ function viewLlamar() {
       ocupada: ['Ocupada', `Ha llegado a ${esc(s.a)}; espera a que la dejen libre.`],
       no_disponible: ['Ahora no se puede llamar', esc(s.motivo)]}[s.estado];
     const why = s.estado !== 'libre' ? '' : !punto ? 'Toca primero dónde estás.' : !est ? 'Calculando…' : '';
-    h = `<h2>${txt[0]}</h2><p class="mute">${txt[1]}</p>
+    h = `${S.llamar.aviso ? `<div class="status warn"><span class="d"></span><span>${S.llamar.aviso}</span></div>` : ''}<h2>${txt[0]}</h2><p class="mute">${txt[1]}</p>
       ${s.estado === 'transportando' && s.queda_s != null ? `<p class="tiempo">Libre en ${fmtMin(s.queda_s)}</p>` : ''}${llegaria}
       <button class="btn pri huge" ${s.estado === 'libre' && est && est.segundos != null ? '' : 'disabled'} onclick="llamarAqui()">Llamar a la silla aquí</button>${why ? `<div class="why mute">${why}</div>` : ''}`;
   }
@@ -317,7 +317,7 @@ async function estimarAhora() {
   S.llamar.est = r.ok ? {segundos: r.segundos} : {error: r.error};
   render();
 }
-async function llamarAqui() { if (S.llamar.punto) await ord('llamar', {...S.llamar.punto, aparato: aparato()}); }
+async function llamarAqui() { if (!S.llamar.punto) return; S.llamar.aviso = null; await ord('llamar', {...S.llamar.punto, aparato: aparato()}); }
 async function cancelarLlamada() { await ord('cancelar_llamada', {aparato: aparato()}); S.llamar.est = null; estimarAhora(); }
 if (LLAMAR) { setInterval(estimarAhora, 3000); Robot.latir(miLlamada); }   // a phone left open in a pocket must not keep the chair going: only whoever called, who has PARAR at hand
 
@@ -692,6 +692,8 @@ Robot.on('estado', e => {
   if ((activo(v) || activo(prev.viaje)) && e.ubicacion !== 'ok' && prev.ubicacion === 'ok') S.vioPerdida = true;
   if (S.mapping && S.mapping.paso === 'curso' && prev.modo === 'procesar' && e.modo === 'navegar') { S.mapping = {paso: 'listo', mapa: e.mapa}; S.view = 'map'; }
   if (S.view === 'travel' && !v) S.view = 'goto';
+  const eraMia = prev.silla && prev.silla.estado === 'buscando' && prev.silla.aparato === aparato();
+  if (LLAMAR && eraMia && v && v.tipo === 'llamada' && v.estado === 'fallido') S.llamar.aviso = 'La silla no ha podido llegar hasta ti. Puedes volver a llamarla.';
   if (!LLAMAR && v && v.tipo === 'llamada' && activo(v) && !(prev.viaje && prev.viaje.tipo === 'llamada')) S.view = 'travel';   // someone called the chair: its tablet shows where it goes
   if (prev.viaje && prev.viaje.estado !== 'llegado' && v && v.estado === 'llegado' && S.sound && (!LLAMAR || miLlamada())) pitido();
   mantenerPantalla(necesitaPantalla());

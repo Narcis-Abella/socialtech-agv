@@ -85,6 +85,21 @@ def test_sim_obstaculo_espera(tmp_path):
     assert e.ultimo()["viaje"]["estado"] == "en_camino"
 
 
+def test_sim_fallo_termina_el_viaje(tmp_path):
+    """Nav2 aborting a goal (blocked for good): the trip ends as fallido and stays so."""
+    simulado.crear_mapa_demo(tmp_path)
+    r = Reloj()
+    e = simulado.EnlaceFalso(r)
+    r.t = 4.0
+    lab = lugar(tmp_path, "Laboratorio")
+    e.enviar({"orden": "ir_a", "x": lab["x"], "y": lab["y"], "yaw": 0.0})
+    r.t = 5.0
+    pose = e.ultimo()["pose"]
+    e.enviar({"orden": "sim", "que": "fallo"})
+    r.t = 9.0
+    assert e.ultimo()["viaje"]["estado"] == "fallido" and e.ultimo()["pose"] == pose
+
+
 def test_sim_perdida_vuelve_a_ok(tmp_path):
     simulado.crear_mapa_demo(tmp_path)
     r = Reloj()

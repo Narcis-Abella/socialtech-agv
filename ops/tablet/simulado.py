@@ -120,7 +120,7 @@ class EnlaceFalso:
 
     def _avanzar(self, t):
         desde, self._t = max(self._t, self._esperar_hasta), t
-        if self._viaje is None or self.parada or self._ubicacion(t)[0] != "ok":
+        if self._viaje in (None, "fallido") or self.parada or self._ubicacion(t)[0] != "ok":
             return
         if t < self._esperar_hasta:
             self._viaje = "esperando"
@@ -168,6 +168,8 @@ class EnlaceFalso:
                 self.voltios = 22.9
             elif que == "sin_vista":
                 self.sin_vista = True
+            elif que == "fallo" and self._viaje is not None:      # Nav2 gives up on the goal
+                self._ruta, self._viaje = [], "fallido"
 
     def ultimo(self):
         t = self.reloj()
