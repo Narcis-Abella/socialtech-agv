@@ -210,3 +210,35 @@ def test_nueva_grabacion_vacia(tmp_path):
             assert t["pared"] == [] and t["camino"] == []
         await app.cerrar()
     asyncio.run(run())
+
+
+def test_llamar_sirve_la_pagina(tmp_path):
+    """The call page (/llamar, on another device) is the tablet's own page: tablet.js draws only the call view there."""
+    async def run():
+        app, port = await arrancar(tmp_path)
+        for ruta in ("/llamar", "/llamar?x=1"):
+            status, ctype, body = await asyncio.to_thread(get, port, ruta)
+            assert status == 200 and ctype.startswith("text/html") and b"tablet.js" in body
+        await app.cerrar()
+    asyncio.run(run())
+
+
+def test_llamar_de_punta_a_punta(tmp_path):
+    async def run():
+        app, port = await arrancar(tmp_path)
+        async with connect(f"ws://127.0.0.1:{port}/ws") as ws:
+            async def hasta(cond):
+                while True:
+                    m = json.loads(await ws.recv())
+                    if cond(m):
+                        return m
+            await asyncio.wait_for(hasta(lambda m: m["tipo"] == "estado" and m["ubicacion"] == "ok"), 8)     # the fake chair localizes in 3.5 s
+            await ws.send(json.dumps({"orden": "estimar", "x": 25.0, "y": 15.0, "id": 1}))
+            r = await asyncio.wait_for(hasta(lambda m: m["tipo"] == "respuesta"), 5)
+            assert r["ok"] and r["segundos"] > 0
+            await ws.send(json.dumps({"orden": "llamar", "x": 25.0, "y": 15.0, "aparato": "prueba", "id": 2}))
+            assert (await asyncio.wait_for(hasta(lambda m: m["tipo"] == "respuesta"), 5))["ok"]
+            e = await asyncio.wait_for(hasta(lambda m: m["tipo"] == "estado"), 2)
+            assert e["silla"]["estado"] == "buscando" and e["silla"]["aparato"] == "prueba"
+        await app.cerrar()
+    asyncio.run(run())

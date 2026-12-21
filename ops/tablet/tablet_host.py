@@ -118,6 +118,8 @@ class App:
             return None
         if request.path.startswith("/mapas/"):
             return self._plano(request.path)
+        if request.path.split("?", 1)[0] == "/llamar":
+            return self._estatico("/index.html")          # the call page, for other devices: tablet.js draws only the call view there
         return self._estatico(request.path)
 
     # ------------------------------------------------------------------ WebSocket
