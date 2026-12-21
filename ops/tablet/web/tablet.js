@@ -11,13 +11,13 @@ const VOLTIOS_BAJOS = 23.0;     // the Tracer's pack is 24 V nominal; below this
 const T = {
   es: {home: 'Inicio', stop: 'PARAR', hello: 'Hola', where: '¿A dónde vamos?', mapTile: 'Mapear un recinto', mapTileSub: 'Crear el mapa de un sitio nuevo',
        setTile: 'Ajustes', setTileSub: 'Idioma, perfil y mapas', camTile: 'Cámara', camTileSub: 'Ver lo que hay delante y seguir a una persona',
-       locating: 'Me estoy ubicando…', lost: 'Perdida', unknown: 'Sin datos', tech: 'Técnico'},
+       locating: 'Me estoy ubicando…', located: 'Ubicada', lost: 'Perdida', unknown: 'Sin datos', tech: 'Técnico'},
   en: {home: 'Home', stop: 'STOP', hello: 'Hi', where: 'Where are we going?', mapTile: 'Map a building', mapTileSub: 'Create the map of a new place',
        setTile: 'Settings', setTileSub: 'Language, profile and maps', camTile: 'Camera', camTileSub: 'See what is ahead and follow a person',
-       locating: 'Finding where I am…', lost: 'Lost', unknown: 'No data', tech: 'Technician'},
+       locating: 'Finding where I am…', located: 'Located', lost: 'Lost', unknown: 'No data', tech: 'Technician'},
   ca: {home: 'Inici', stop: 'ATURA', hello: 'Hola', where: 'On anem?', mapTile: 'Mapejar un recinte', mapTileSub: 'Crear el mapa d’un lloc nou',
        setTile: 'Ajustos', setTileSub: 'Idioma, perfil i mapes', camTile: 'Càmera', camTileSub: 'Veure què hi ha davant i seguir una persona',
-       locating: 'M’estic situant…', lost: 'Perduda', unknown: 'Sense dades', tech: 'Tècnic'}
+       locating: 'M’estic situant…', located: 'Situada', lost: 'Perduda', unknown: 'Sense dades', tech: 'Tècnic'}
 };
 const t = k => (T[S.lang] && T[S.lang][k]) || T.es[k] || k;
 
@@ -133,15 +133,15 @@ function renderTop() {
   if (LLAMAR) { $('top').innerHTML = `<div class="brand">${LOGO}<span class="sep"></span><b class="titulo">Llamar a la silla</b></div>`; return; }
   const e = E();
   const [cls, txt] = !R.conectado ? ['bad', 'Sin conexión'] : !navegando() ? ['warn', {grabar: 'Grabando recorrido', procesar: 'Creando el mapa', cambiando: 'Cambiando de modo'}[e.modo] || 'En reposo']
-    : e.ubicacion === 'ok' ? ['ok', ''] : e.ubicacion === 'ubicandose' ? ['warn', t('locating')] : e.ubicacion === 'perdida' ? ['bad', t('lost')] : ['bad', t('unknown')];
+    : e.ubicacion === 'ok' ? ['ok', t('located')] : e.ubicacion === 'ubicandose' ? ['warn', t('locating')] : e.ubicacion === 'perdida' ? ['bad', t('lost')] : ['bad', t('unknown')];
   const b = e.bateria;
   $('top').innerHTML = `
     ${S.view !== 'home' ? `<button class="back" onclick="nav('home')"><svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>${t('home')}</button>` : ''}
-    <div class="brand">${LOGO}<span class="sep"></span><div class="place-now"><b>${esc(bonito(e.mapa) || '—')}</b>${txt ? `<span><i class="dot ${cls}"></i>${txt}</span>` : ''}</div></div>
+    <div class="brand">${LOGO}<span class="sep"></span><div class="place-now"><b>${esc(bonito(e.mapa) || '—')}</b><span><i class="dot ${cls}"></i>${txt}</span></div></div>
     ${S.cam.follow ? `<span class="chip follow">${ic('camera')} Siguiendo a Persona ${S.cam.sel}</span>` : ''}
     ${S.tech ? `<span class="chip tech">${ic('wrench')} ${t('tech')}</span>` : ''}
     <div class="spacer"></div>
-    ${b ? `<div class="batt ${b.voltios < VOLTIOS_BAJOS ? 'low' : ''}">${ic('bolt')} ${b.porcentaje != null ? `Batería ${Math.round(b.porcentaje)} %` : S.tech ? num(b.voltios) + ' V' : b.voltios < VOLTIOS_BAJOS ? 'Batería baja' : 'Batería bien'}</div>` : ''}
+    ${b ? `<div class="batt ${b.voltios < VOLTIOS_BAJOS ? 'low' : ''}">${ic('bolt')} ${b.porcentaje != null ? Math.round(b.porcentaje) + ' %' : num(b.voltios) + ' V'}</div>` : ''}
     <button class="stopbtn" onclick="pressStop()" ${R.conectado ? '' : 'disabled'}><span class="oct"></span>${t('stop')}</button>`;
 }
 let LOGO = '';
@@ -161,7 +161,7 @@ function bannerHTML() {
   if (e.error) return `<div class="banner bad">${esc(e.error)}</div>`;
   if (navegando() && e.ubicacion === 'ubicandose') return `<div class="banner warn"><span class="spin"></span>Me estoy ubicando en «${esc(bonito(e.mapa))}». Deja la silla quieta unos segundos.</div>`;
   if (navegando() && e.ubicacion === 'perdida') return `<div class="banner bad">No sé dónde estoy. No me moveré sola hasta ubicarme.</div>`;
-  if (e.bateria && e.bateria.voltios < VOLTIOS_BAJOS) return `<div class="banner bad">${ic('bolt')} Batería baja${S.tech ? ` (${num(e.bateria.voltios)} V)` : ''}. Conviene cargarla.</div>`;
+  if (e.bateria && e.bateria.voltios < VOLTIOS_BAJOS) return `<div class="banner bad">${ic('bolt')} Batería baja (${num(e.bateria.voltios)} V). Conviene cargarla.</div>`;
   if (S.cam.follow) return `<div class="banner ok">${ic('camera')} Siguiendo a Persona ${S.cam.sel}.<button class="btn" onclick="nav('cam')">Ver cámara</button></div>`;
   if (viajeActivo()) return `<div class="banner ok">${viaje().tipo === 'llamada' ? 'Voy a buscar a alguien.' : `Vamos hacia ${esc(viaje().lugar)}.`}<button class="btn" onclick="nav('goto')">Ver viaje</button></div>`;
   if (silla() && silla().estado === 'ocupada') return `<div class="banner ok">La silla está ocupada: nadie la puede llamar. Cuando quede vacía, déjala libre.<button class="btn" onclick="dejarLibre('home')">Dejar la silla libre</button></div>`;
@@ -179,7 +179,7 @@ function todayLine() {
   else if (!ubicada()) fact = 'La silla se está ubicando en el mapa.';
   else {
     const p = lugarCercano(activeMap(), e.pose);
-    fact = `La silla está <b>${p ? 'en ' + esc(p.nombre) : 'en ' + esc(bonito(e.mapa))}</b>.`;
+    fact = `La silla está <b>${p ? 'en ' + esc(p.nombre) : 'en ' + esc(bonito(e.mapa))}</b>${e.bateria ? `, con la batería a ${num(e.bateria.voltios)} V` : ''}.`;
   }
   return `${d} · ${fact}`;
 }
@@ -188,10 +188,11 @@ function viewHome() {
   return `<div class="pad">
     <h1 class="greet">${t('hello')}, ${esc(S.user)}.</h1><p class="today">${todayLine()}</p>
     ${banner}
-    <div class="homegrid ${S.tech ? '' : 'sencillo'} ${banner ? 'withbanner' : ''}">
+    <div class="homegrid ${banner ? 'withbanner' : ''}">
       <div class="tile" onclick="nav('goto')"><div class="ico">${ic('pin')}</div><h2>${t('where')}</h2><p class="mute" aria-hidden="true"></p></div>
-      ${S.tech ? `<div class="tile" onclick="nav('map')"><div class="ico">${ic('map')}</div><h2>${t('mapTile')}</h2><p class="mute">${t('mapTileSub')}</p></div>
-      <div class="tile" onclick="nav('cam')"><span class="lock">Maqueta</span><div class="ico">${ic('camera')}</div><h2>${t('camTile')}</h2><p class="mute">${t('camTileSub')}</p></div>` : ''}
+      <div class="tile" onclick="nav('map')">${S.tech ? '' : `<span class="lock">${ic('lock')}PIN</span>`}
+        <div class="ico">${ic('map')}</div><h2>${t('mapTile')}</h2><p class="mute">${t('mapTileSub')}</p></div>
+      <div class="tile" onclick="nav('cam')"><div class="ico">${ic('camera')}</div><h2>${t('camTile')}</h2><p class="mute">${t('camTileSub')}</p></div>
       <div class="tile" onclick="nav('settings')"><div class="ico">${ic('gear')}</div><h2>${t('setTile')}</h2><p class="mute">${t('setTileSub')}</p></div>
     </div></div>`;
 }
@@ -206,19 +207,19 @@ function porQueNoIr() {
 }
 function viewGoto() {
   const m = activeMap();
-  if (!m) return `<div class="pad"><h2>¿A dónde vamos?</h2><p class="mute" style="font-size:17px">${R.mapas.length ? 'Elige un mapa en Ajustes → Mapas para empezar.' : 'Aún no hay ningún mapa. Crea uno en Ajustes → Mapas.'}</p></div>`;
+  if (!m) return `<div class="pad"><h2>¿A dónde vamos?</h2><p class="mute" style="font-size:17px">${R.mapas.length ? 'Elige un mapa en Ajustes → Mapas para empezar.' : 'Aún no hay ningún mapa. Crea uno en «Mapear un recinto».'}</p></div>`;
   const sel = m.lugares.find(p => p.nombre === S.sel);
   const pose = E().pose;
   let go = `<p class="mute" style="font-size:17px">${m.lugares.length ? 'Elige un lugar de la lista o tócalo en el plano.' : 'Este mapa aún no tiene lugares: añádelos en Ajustes → Mapas → Lugares.'}</p>`;
   if (sel) {
     const why = porQueNoIr();
     const d = pose ? Math.hypot(sel.x - pose.x, sel.y - pose.y) : null;
-    go = `<h3 style="font-size:22px">${esc(sel.nombre)}</h3><p class="mute" style="font-size:16px;margin-bottom:12px">${d != null ? `A unos ${Math.round(d)} m` : '&nbsp;'}</p>
+    go = `<h3 style="font-size:22px">${esc(sel.nombre)}</h3><p class="mute" style="font-size:16px;margin-bottom:12px">${d != null ? `A ${Math.round(d)} m en línea recta` : '&nbsp;'}</p>
       <button class="btn pri huge" style="width:100%" ${why ? 'disabled' : ''} onclick="startTrip()">Ir</button>${why ? `<div class="why">${why}</div>` : ''}`;
   }
   return `<div class="goto"><div class="side">
       <div class="hd"><h2>Ir a…</h2>
-        ${R.mapas.length > 1 ? `<select class="sel" onchange="switchMap(this.value)">${R.mapas.map(x => `<option value="${esc(x.nombre)}" ${x.nombre === m.nombre ? 'selected' : ''}>${esc(bonito(x.nombre))}</option>`).join('')}</select>` : ''}</div>
+        <select class="sel" onchange="switchMap(this.value)">${R.mapas.map(x => `<option value="${esc(x.nombre)}" ${x.nombre === m.nombre ? 'selected' : ''}>${esc(bonito(x.nombre))}</option>`).join('')}</select></div>
       <div class="places">${m.lugares.map((p, i) => { const d = pose ? Math.hypot(p.x - pose.x, p.y - pose.y) : null;
         return `<button class="place ${p.nombre === S.sel ? 'on' : ''}" onclick="pickPlace(${i})"><span class="pi">${ic('pin')}</span><span>${esc(p.nombre)}<small>${d != null ? Math.round(d) + ' m' : '&nbsp;'}</small></span></button>`; }).join('')}</div>
       <div class="go">${go}</div></div>
@@ -298,20 +299,18 @@ function viewLlamar() {
     h = `<span class="lbl">Tu llamada</span><h2>La silla te espera</h2><p class="mute">Siéntate y elige a dónde vais en la pantalla de la silla.</p>
       <button class="btn" onclick="cancelarLlamada()">Ya no la necesito</button>`;
   } else {
-    const txt = {libre: ['La silla está libre', m.lugares.length ? '¿Dónde estás?' : 'Toca en el plano dónde estás.'],
+    const txt = {libre: ['La silla está libre', 'Toca en el plano dónde estás.'],
       buscando: ['Va a buscar a alguien', 'Ahora no se puede llamar.'],
       transportando: ['Transportando a alguien', `${s.de ? `De ${esc(s.de)} a ` : 'A '}${esc(s.a)}.`],
       ocupada: ['Ocupada', `Ha llegado a ${esc(s.a)}; espera a que la dejen libre.`],
       no_disponible: ['Ahora no se puede llamar', esc(s.motivo)]}[s.estado];
-    const why = s.estado !== 'libre' ? '' : !punto ? 'Elige primero dónde estás.' : !est ? 'Calculando…' : '';
+    const why = s.estado !== 'libre' ? '' : !punto ? 'Toca primero dónde estás.' : !est ? 'Calculando…' : '';
     h = `${S.llamar.aviso ? `<div class="status warn"><span class="d"></span><span>${S.llamar.aviso}</span></div>` : ''}<h2>${txt[0]}</h2><p class="mute">${txt[1]}</p>
-      ${s.estado === 'libre' && m.lugares.length ? `<div class="sitios">${m.lugares.map((p, i) => `<button class="btn ${S.llamar.lugar === p.nombre ? 'on' : ''}" onclick="estoyEn(${i})">${esc(p.nombre)}</button>`).join('')}</div>
-      <p class="mute otro">¿En otro sitio? Tócalo en el plano.</p>` : ''}
       ${s.estado === 'transportando' && s.queda_s != null ? `<p class="tiempo">Libre en ${fmtMin(s.queda_s)}</p>` : ''}${llegaria}
       <button class="btn pri huge" ${s.estado === 'libre' && est && est.segundos != null ? '' : 'disabled'} onclick="llamarAqui()">Llamar a la silla aquí</button>${why ? `<div class="why mute">${why}</div>` : ''}`;
   }
   const ruta = v && ['en_camino', 'esperando'].includes(v.estado) ? v.ruta : null;
-  return `<div class="goto llamar"><div class="mapwrap">${mapaSVG(m, {sel: s.estado === 'transportando' ? s.a : S.llamar.lugar || null, ruta, toque: !mia, tu: S.llamar.lugar ? null : punto})}</div><div class="side">${h}</div></div>`;
+  return `<div class="goto llamar"><div class="mapwrap">${mapaSVG(m, {sel: s.estado === 'transportando' ? s.a : null, ruta, toque: !mia, tu: punto})}</div><div class="side">${h}</div></div>`;
 }
 function tocarPlano(ev) {                  // a tap on the plan, in metres: a new place on the places screen; on /llamar where you are, and its estimate
   const m = activeMap(), svg = ev.currentTarget, q = svg.createSVGPoint();
@@ -320,11 +319,6 @@ function tocarPlano(ev) {                  // a tap on the plan, in metres: a ne
   const punto = {x: m.origen[0] + p.x * m.resolucion, y: m.origen[1] + (m.alto - p.y) * m.resolucion};
   if (S.view === 'places') { S.nuevoLugar = punto; return render(); }
   S.llamar = {punto, est: null};
-  render(); estimarAhora();
-}
-function estoyEn(i) {                     // a place from the list: no plan to read
-  const p = activeMap().lugares[i];
-  S.llamar = {punto: {x: p.x, y: p.y}, lugar: p.nombre, est: null};
   render(); estimarAhora();
 }
 async function estimarAhora() {
@@ -582,13 +576,12 @@ function quitarLugar(i) {
 
 // ------------------------------------------------------------------ settings
 function viewSettings() {
-  if (!S.tech && S.setTab === 'silla') S.setTab = 'perfil';
-  const tabs = [['perfil', 'user', 'Perfil'], ...(S.tech ? [['silla', 'height', 'Altura del asiento']] : []), ['idioma', 'globe', 'Idioma'], ['mapas', 'map', 'Mapas'], ['pantalla', 'eye', 'Pantalla y sonido'], ['tecnico', 'wrench', 'Modo técnico']];
+  const tabs = [['perfil', 'user', 'Perfil'], ['silla', 'height', 'Altura del asiento'], ['idioma', 'globe', 'Idioma'], ['mapas', 'map', 'Mapas'], ['pantalla', 'eye', 'Pantalla y sonido'], ['tecnico', 'wrench', 'Modo técnico']];
   const e = E();
   let c = '';
   if (S.setTab === 'perfil') c = `<h2>Perfil</h2><p class="mute" style="margin-bottom:22px">Quien usa la silla.</p>
     <div class="field"><label>Nombre</label><input class="txt" value="${esc(S.user)}" oninput="S.user=this.value;guardarPrefs()"></div>
-    ${S.tech ? `<div class="field"><label>Velocidad máxima</label><span class="maqueta">${ic('lock')} Maqueta: aún no conectada a la silla</span><div class="seg">${Object.entries(SPEEDS).map(([k, v]) => `<button class="${S.speed === k ? 'on' : ''}" onclick="S.speed='${k}';guardarPrefs();render()">${v.es} · ${v.v.toLocaleString('es-ES')} m/s</button>`).join('')}</div></div>` : ''}`;
+    <div class="field"><label>Velocidad máxima</label><span class="maqueta">${ic('lock')} Maqueta: aún no conectada a la silla</span><div class="seg">${Object.entries(SPEEDS).map(([k, v]) => `<button class="${S.speed === k ? 'on' : ''}" onclick="S.speed='${k}';guardarPrefs();render()">${v.es} · ${v.v.toLocaleString('es-ES')} m/s</button>`).join('')}</div></div>`;
   if (S.setTab === 'silla') c = viewSeat();
   if (S.setTab === 'idioma') c = `<h2>Idioma</h2><p class="mute" style="margin-bottom:22px">Por ahora cambian el menú, la barra de arriba y la pantalla de inicio.</p>
     <div class="langs">${[['es', 'Español'], ['ca', 'Català'], ['en', 'English']].map(([k, n]) => `<button class="lang ${S.lang === k ? 'on' : ''}" onclick="S.lang='${k}';guardarPrefs();render()">${n}</button>`).join('')}</div>`;
@@ -596,7 +589,7 @@ function viewSettings() {
     ${R.mapas.map(m => { const enUso = m.nombre === e.mapa; return `<div class="maprow"><span class="nm">${esc(bonito(m.nombre))}<small>${m.lugares.length} ${m.lugares.length === 1 ? 'lugar' : 'lugares'} · ${esc(m.fecha)}</small></span>
       ${enUso ? `<span class="badge">En uso</span><button class="btn" onclick="S.view='places';render()">Lugares</button>` : `<button class="btn" onclick="switchMap(this.dataset.m)" data-m="${esc(m.nombre)}">Usar</button>`}
       <button class="btn danger" ${enUso ? 'disabled' : ''} onclick="borrarMapa(this.dataset.m)" data-m="${esc(m.nombre)}">${S.tech ? '' : ic('lock') + ' '}Borrar</button></div>`; }).join('') || '<p class="mute">Aún no hay mapas.</p>'}
-    <button class="btn pri" style="margin-top:10px" onclick="startMapping()">${S.tech ? '+' : ic('lock')} Mapear un recinto nuevo</button>`;
+    <button class="btn pri" style="margin-top:10px" onclick="startMapping()">+ Mapear un recinto nuevo</button>`;
   if (S.setTab === 'pantalla') c = `<h2>Pantalla y sonido</h2><p class="mute" style="margin-bottom:22px">Para que se lea y se oiga bien desde la silla.</p>
     <div class="field"><label>Aspecto</label><div class="seg">${[['dark', 'Oscuro'], ['light', 'Claro'], ['auto', 'Automático']].map(([k, n]) => `<button class="${S.theme === k ? 'on' : ''}" onclick="setTheme('${k}')">${n}</button>`).join('')}</div>
       <div class="help">Automático sigue al iPad: claro de día y oscuro de noche, si lo tienes así configurado.</div></div>

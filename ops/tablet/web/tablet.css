@@ -114,8 +114,6 @@ p{margin:0}
 .today b{color:var(--ink);font-weight:600}
 .homegrid{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:16px;height:calc(100% - 120px)}
 .homegrid.withbanner{height:calc(100% - 188px)}
-.homegrid.sencillo{grid-template-columns:2fr 1fr;grid-template-rows:1fr}   /* where to go, big; the settings beside it */
-.homegrid.sencillo .tile:first-child h2{font-size:40px}
 .tile{border:0;border-radius:var(--r-panel);padding:28px 30px;text-align:left;display:flex;flex-direction:column;gap:6px;cursor:pointer;position:relative;overflow:hidden;transition:background .25s var(--ease),transform .25s var(--ease),box-shadow .25s var(--ease)}
 .tile::after{content:"";position:absolute;inset:0;border-radius:inherit;background:radial-gradient(80% 60% at 0% 0%,rgba(255,255,255,.10),transparent 60%);pointer-events:none}
 .tile:hover{background:var(--glass-2);transform:translateY(-2px)}
@@ -343,7 +341,7 @@ body.full[data-theme="light"]{background:#EAF0FB}
   .stopbtn{padding:0 16px 0 14px;font-size:16px;height:48px}
   .pad{padding:22px 16px}
   .greet{font-size:36px}
-  .homegrid,.homegrid.withbanner,.homegrid.sencillo{grid-template-columns:1fr;grid-template-rows:none;height:auto}
+  .homegrid,.homegrid.withbanner{grid-template-columns:1fr;grid-template-rows:none;height:auto}
   .tile{min-height:140px;padding:22px}
   .tile h2{font-size:22px}
   .goto,.rec,.cam,.set{grid-template-columns:1fr;grid-template-rows:auto;height:auto;min-height:100%}
@@ -354,10 +352,6 @@ body.full[data-theme="light"]{background:#EAF0FB}
 /* llamar a la silla (/llamar, en otro aparato) */
 .goto.llamar{grid-template-columns:1fr 380px}
 .llamar .side{align-self:start}
-.sitios{display:flex;flex-wrap:wrap;gap:8px}
-.sitios .btn{min-height:48px;padding:0 18px;font-size:16px}
-.sitios .btn.on{background:var(--ok-bg);box-shadow:inset 0 0 0 2px var(--green)}
-.llamar .otro{font-size:15px}
 .goto.llamar.sinmapa{grid-template-columns:minmax(0,440px);justify-content:center}
 .llamar .side{padding:24px;gap:12px}
 .llamar .side h2{font-size:30px;margin:0;letter-spacing:-.015em}
