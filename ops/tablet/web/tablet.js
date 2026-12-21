@@ -51,6 +51,19 @@ const S = {
   cam: {on: false, people: [], sel: null, follow: false, lost: false, leaving: false, finding: false, t: 0, scroll: 0, nextId: 1, spawn: 0},
   seat: {h: 48, mine: 48, min: 42, max: 68, moving: 0, target: null}
 };
+// /llamar: the same page on another device (a phone), to call the chair to where you are. It draws only the call view.
+const LLAMAR = location.pathname === '/llamar';
+if (LLAMAR) { S.view = 'llamar'; document.title = 'Llamar a la silla'; }
+S.llamar = {punto: null, est: null};      // where you tapped (metres) and what the server estimated for it
+let APARATO = null;
+function aparato() {                       // this device's id: the server tells "your call" from someone else's
+  if (APARATO) return APARATO;
+  try { APARATO = localStorage.getItem('iqs-aparato'); } catch (e) {}
+  if (!APARATO) { APARATO = Math.random().toString(36).slice(2, 12); try { localStorage.setItem('iqs-aparato', APARATO); } catch (e) {} }
+  return APARATO;
+}
+const silla = () => E().silla || null;
+const miLlamada = () => !!silla() && silla().aparato === aparato() && ['buscando', 'ocupada'].includes(silla().estado);
 function guardarPrefs() {
   try { localStorage.setItem('iqs-prefs', JSON.stringify({lang: S.lang, big: S.big, sound: S.sound, user: S.user, speed: S.speed})); } catch (e) {}
 }
@@ -73,12 +86,13 @@ async function ord(nombre, args = {}) {
   if (!r.ok && r.error && nombre !== 'sim') toast(r.error);
   return r;
 }
+function fmtMin(s) { return s < 60 ? 'menos de 1 min' : `unos ${Math.ceil(s / 60)} min`; }
 function fmtTime(s) { if (s == null) return '—'; s = Math.max(0, Math.round(s)); if (s < 60) return `${s} s`; return `${Math.round(s / 60)} min`; }
 function reloj(s) { s = Math.max(0, Math.floor(s || 0)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
 const num = (v, d = 1) => Number(v).toLocaleString('es-ES', {minimumFractionDigits: d, maximumFractionDigits: d});
 
 // ------------------------------------------------------------------ the plan
-function mapaSVG(m, {sel = null, clickable = false, ruta = null} = {}) {
+function mapaSVG(m, {sel = null, clickable = false, ruta = null, toque = false, tu = null} = {}) {
   const W = m.ancho, H = m.alto, k = Math.max(W, H) / 1000, res = m.resolucion, [ox, oy] = m.origen;
   const P = (x, y) => [(x - ox) / res, H - (y - oy) / res];
   const pins = m.lugares.map((p, i) => {
@@ -96,7 +110,9 @@ function mapaSVG(m, {sel = null, clickable = false, ruta = null} = {}) {
     const pts = ruta.map(([x, y]) => P(x, y).join(',')).join(' ');
     lin = `<polyline class="route" style="stroke-width:${6 * k}" points="${pts}"/><polyline class="flow" style="stroke-width:${2.5 * k};stroke-dasharray:${2 * k} ${16 * k}" points="${pts}"/>`;
   }
-  return `<svg class="map" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet"><image class="plano" href="/mapas/${encodeURIComponent(m.nombre)}.png" x="0" y="0" width="${W}" height="${H}"/>${lin}${pins}${rob}</svg>`;
+  let yo = '';
+  if (tu) { const [px, py] = P(tu.x, tu.y); yo = `<g class="pin sel tu" transform="translate(${px} ${py}) scale(${k})"><circle r="13"/><text y="-22">Tú</text></g>`; }
+  return `<svg class="map" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" ${toque ? 'onclick="tocarPlano(evt)"' : ''}><image class="plano" href="/mapas/${encodeURIComponent(m.nombre)}.png" x="0" y="0" width="${W}" height="${H}"/>${lin}${pins}${rob}${yo}</svg>`;
 }
 function lugarCercano(m, pose, maxM = 3) {
   if (!m || !pose) return null;
@@ -107,6 +123,7 @@ function lugarCercano(m, pose, maxM = 3) {
 
 // ------------------------------------------------------------------ top bar
 function renderTop() {
+  if (LLAMAR) { $('top').innerHTML = `<div class="brand">${LOGO}<span class="sep"></span><b class="titulo">Llamar a la silla</b></div>`; return; }
   const e = E();
   const [cls, txt] = !R.conectado ? ['bad', 'Sin conexión'] : !navegando() ? ['warn', {grabar: 'Grabando recorrido', procesar: 'Creando el mapa', cambiando: 'Cambiando de modo'}[e.modo] || 'En reposo']
     : e.ubicacion === 'ok' ? ['ok', t('located')] : e.ubicacion === 'ubicandose' ? ['warn', t('locating')] : e.ubicacion === 'perdida' ? ['bad', t('lost')] : ['bad', t('unknown')];
@@ -138,7 +155,8 @@ function bannerHTML() {
   if (navegando() && e.ubicacion === 'perdida') return `<div class="banner bad">No sé dónde estoy. No me moveré sola hasta ubicarme.</div>`;
   if (e.bateria && e.bateria.voltios < VOLTIOS_BAJOS) return `<div class="banner bad">${ic('bolt')} Batería baja (${num(e.bateria.voltios)} V). Conviene cargarla.</div>`;
   if (S.cam.follow) return `<div class="banner ok">${ic('camera')} Siguiendo a Persona ${S.cam.sel}.<button class="btn" onclick="nav('cam')">Ver cámara</button></div>`;
-  if (viajeActivo()) return `<div class="banner ok">Vamos hacia ${esc(viaje().lugar)}.<button class="btn" onclick="nav('goto')">Ver viaje</button></div>`;
+  if (viajeActivo()) return `<div class="banner ok">${viaje().tipo === 'llamada' ? 'Voy a buscar a alguien.' : `Vamos hacia ${esc(viaje().lugar)}.`}<button class="btn" onclick="nav('goto')">Ver viaje</button></div>`;
+  if (silla() && silla().estado === 'ocupada') return `<div class="banner ok">La silla está ocupada: nadie la puede llamar. Cuando quede vacía, déjala libre.<button class="btn" onclick="dejarLibre('home')">Dejar la silla libre</button></div>`;
   if (e.modo === 'grabar' || e.modo === 'procesar') return `<div class="banner warn">${e.modo === 'grabar' ? 'Grabando el recorrido del recinto.' : 'Creando el mapa.'}<button class="btn" onclick="nav('map')">Ver</button></div>`;
   return '';
 }
@@ -217,9 +235,13 @@ function viewTravel() {
   const m = activeMap(), v = viaje(), e = E();
   if (!v || !m) return `<div class="pad"><h2>No hay ningún viaje en marcha</h2><button class="btn pri" style="margin-top:16px" onclick="nav('goto')">Ir a un lugar</button></div>`;
   let card;
-  if (v.estado === 'llegado') {
+  if (v.estado === 'llegado' && v.tipo === 'llamada') {
+    card = `<div class="trip"><h2 style="font-size:28px">He llegado. Siéntate y elige a dónde vamos</h2>
+      <div class="row"><button class="btn pri" onclick="acabarViaje('goto')">Elegir destino</button><button class="btn" onclick="dejarLibre('home')">Dejar la silla libre</button></div></div>`;
+  } else if (v.estado === 'llegado') {
     card = `<div class="trip"><h2 style="font-size:28px">Has llegado a ${esc(v.lugar)}</h2>
-      <div class="row"><button class="btn pri" onclick="acabarViaje('goto')">Ir a otro sitio</button><button class="btn" onclick="acabarViaje('home')">Inicio</button></div></div>`;
+      <div class="row"><button class="btn pri" onclick="acabarViaje('goto')">Ir a otro sitio</button><button class="btn" onclick="acabarViaje('home')">Inicio</button></div>
+      <button class="btn ghost" onclick="dejarLibre('home')">Dejar la silla libre</button></div>`;
   } else if (v.estado === 'fallido') {
     card = `<div class="trip"><h2 style="font-size:26px">No he podido llegar a ${esc(v.lugar)}</h2><p class="mute">Puede que el camino esté bloqueado.</p>
       <div class="row"><button class="btn pri" onclick="ord('seguir')">Intentarlo otra vez</button><button class="btn danger" onclick="acabarViaje('goto')">Cancelar</button></div></div>`;
@@ -228,7 +250,7 @@ function viewTravel() {
     const pct = S.maxMetros && v.metros_restantes != null ? Math.min(100, 100 * (1 - v.metros_restantes / S.maxMetros)) : 0;
     const [cls, msg] = v.estado === 'esperando' ? ['warn', 'Hay algo delante. Espero a que se aparte…'] : v.estado === 'pausado' ? ['paused', 'En pausa. Pulsa Reanudar para seguir.'] : ['ok', 'En camino. Todo bien.'];
     card = `<div class="trip">
-      <span class="lbl">Yendo a</span><h2 style="font-size:30px;margin:0">${esc(v.lugar)}</h2>
+      <span class="lbl">${v.tipo === 'llamada' ? 'Voy a buscar a alguien' : 'Yendo a'}</span><h2 style="font-size:30px;margin:0">${esc(v.lugar)}</h2>
       <p style="font-size:18px;font-weight:600">${v.metros_restantes != null ? `Quedan ${Math.round(v.metros_restantes)} m · unos ${fmtTime(v.segundos_restantes)}` : '&nbsp;'}</p>
       <div class="bar"><i style="width:${pct}%"></i></div>
       <div class="status ${cls}"><span class="d"></span><span>${msg}</span></div>
@@ -246,7 +268,58 @@ function viewTravel() {
   return `<div class="mapwrap">${mapaSVG(m, {sel: v.lugar, ruta: v.ruta})}${card}${over}</div>`;
 }
 async function acabarViaje(a) { await ord('cancelar'); S.vioPerdida = false; S.sel = null; nav(a); }
+async function dejarLibre(a) { const r = await ord('dejar_libre'); if (r.ok) await acabarViaje(a); }
 async function seguirTrasPerderse() { S.vioPerdida = false; await ord('seguir'); }
+
+// ------------------------------------------------------------------ calling the chair (/llamar)
+function viewLlamar() {
+  const m = activeMap(), s = silla(), v = viaje();
+  if (!m || !s) return `<div class="pad"><h2>Llamar a la silla</h2><p class="mute" style="font-size:17px">${!R.conectado ? 'No hay conexión con la silla.' : esc((s && s.motivo) || 'La silla no tiene ningún mapa activo.')}</p></div>`;
+  const mia = miLlamada(), {punto, est} = S.llamar;
+  const llegaria = !punto ? '' : est && est.error ? `<p class="why">${esc(est.error)}</p>` : est && est.segundos != null ? `<p class="tiempo">Llegaría a ti en ${fmtMin(est.segundos)}</p>` : '';
+  let h;
+  if (mia && s.estado === 'buscando') {
+    const [cls, msg] = v && v.estado === 'esperando' ? ['warn', 'Hay algo delante. Espera a que se aparte…'] : v && v.estado === 'pausado' ? ['paused', 'En pausa.'] : ['ok', 'En camino.'];
+    h = `<span class="lbl">Tu llamada</span><h2>Viene hacia ti</h2>
+      <p class="tiempo">${s.queda_s != null ? `Llega en ${fmtMin(s.queda_s)}` : '&nbsp;'}</p>
+      <div class="status ${cls}"><span class="d"></span><span>${msg}</span></div>
+      ${v && v.estado === 'pausado' ? `<button class="btn pri huge" onclick="ord('seguir')">Seguir</button>` : `<button class="stopbtn parar" onclick="ord('parar')"><span class="oct"></span>PARAR</button>`}
+      <button class="btn" onclick="cancelarLlamada()">Cancelar llamada</button>`;
+  } else if (mia) {
+    h = `<span class="lbl">Tu llamada</span><h2>La silla te espera</h2><p class="mute">Siéntate y elige a dónde vais en la pantalla de la silla.</p>
+      <button class="btn" onclick="cancelarLlamada()">Ya no la necesito</button>`;
+  } else {
+    const txt = {libre: ['La silla está libre', 'Toca en el plano dónde estás.'],
+      buscando: ['Va a buscar a alguien', 'Ahora no se puede llamar.'],
+      transportando: ['Transportando a alguien', `${s.de ? `De ${esc(s.de)} a ` : 'A '}${esc(s.a)}.`],
+      ocupada: ['Ocupada', `Ha llegado a ${esc(s.a)}; espera a que la dejen libre.`],
+      no_disponible: ['Ahora no se puede llamar', esc(s.motivo)]}[s.estado];
+    const why = s.estado !== 'libre' ? '' : !punto ? 'Toca primero dónde estás.' : !est ? 'Calculando…' : '';
+    h = `<h2>${txt[0]}</h2><p class="mute">${txt[1]}</p>
+      ${s.estado === 'transportando' && s.queda_s != null ? `<p class="tiempo">Libre en ${fmtMin(s.queda_s)}</p>` : ''}${llegaria}
+      <button class="btn pri huge" ${s.estado === 'libre' && est && est.segundos != null ? '' : 'disabled'} onclick="llamarAqui()">Llamar a la silla aquí</button>${why ? `<div class="why mute">${why}</div>` : ''}`;
+  }
+  const ruta = v && ['en_camino', 'esperando'].includes(v.estado) ? v.ruta : null;
+  return `<div class="goto llamar"><div class="mapwrap">${mapaSVG(m, {sel: s.estado === 'transportando' ? s.a : null, ruta, toque: !mia, tu: punto})}</div><div class="side">${h}</div></div>`;
+}
+function tocarPlano(ev) {                  // a tap on the plan: a point in metres, and its estimate
+  const m = activeMap(), svg = ev.currentTarget, q = svg.createSVGPoint();
+  q.x = ev.clientX; q.y = ev.clientY;
+  const p = q.matrixTransform(svg.getScreenCTM().inverse());
+  S.llamar = {punto: {x: m.origen[0] + p.x * m.resolucion, y: m.origen[1] + (m.alto - p.y) * m.resolucion}, est: null};
+  render(); estimarAhora();
+}
+async function estimarAhora() {
+  const P = S.llamar.punto;
+  if (!P || !R.conectado || miLlamada()) return;
+  const r = await Robot.orden('estimar', P);
+  if (S.llamar.punto !== P) return;        // tapped somewhere else meanwhile
+  S.llamar.est = r.ok ? {segundos: r.segundos} : {error: r.error};
+  render();
+}
+async function llamarAqui() { if (S.llamar.punto) await ord('llamar', {...S.llamar.punto, aparato: aparato()}); }
+async function cancelarLlamada() { await ord('cancelar_llamada', {aparato: aparato()}); S.llamar.est = null; estimarAhora(); }
+if (LLAMAR) { setInterval(estimarAhora, 3000); Robot.latir(miLlamada); }   // a phone left open in a pocket must not keep the chair going: only whoever called, who has PARAR at hand
 
 // ------------------------------------------------------------------ mapping with the remote
 const PASOS = ['1 · Preparar', '2 · Grabar el recorrido', '3 · Crear el mapa', '4 · Poner lugares'];
@@ -563,11 +636,11 @@ function stopLayer() {
   const tripOn = v && v.estado === 'pausado';
   return `<div class="over stopover"><div class="dialog"><div class="big">STOP</div><h2>Silla parada</h2>
     <p class="mute" style="font-size:18px">${e.error ? esc(e.error) + '. ' : ''}${tripOn ? 'El viaje está en espera. No me moveré hasta que lo digas.' : 'No me moveré hasta que lo digas.'}</p>
-    <div class="row">${tripOn ? `<button class="btn pri huge" onclick="seguirTrasParar()">Seguir el viaje</button><button class="btn" onclick="cancelarTrasParar()">Cancelar viaje</button>`
+    <div class="row">${tripOn ? `<button class="btn pri huge" onclick="seguirTrasParar()">Seguir el viaje</button><button class="btn" onclick="cancelarTrasParar()">${LLAMAR ? 'Cancelar llamada' : 'Cancelar viaje'}</button>`
       : `<button class="btn pri huge" onclick="ord('soltar_parada')">Vale</button>`}</div></div></div>`;
 }
 async function seguirTrasParar() { const r = await ord('soltar_parada'); if (r.ok) { await esperar(() => !parado(), 3000); await ord('seguir'); } }
-async function cancelarTrasParar() { await ord('soltar_parada'); await acabarViaje('goto'); }
+async function cancelarTrasParar() { await ord('soltar_parada'); if (LLAMAR) await cancelarLlamada(); else await acabarViaje('goto'); }
 function esperar(cond, ms) {
   return new Promise(res => { const t0 = Date.now(); const f = () => (cond() || Date.now() - t0 > ms) ? res() : setTimeout(f, 50); f(); });
 }
@@ -590,7 +663,7 @@ function render() {
   applyTheme();
   renderTop();
   const v = S.view;
-  const html = v === 'home' ? viewHome() : v === 'goto' ? viewGoto() : v === 'travel' ? viewTravel() : v === 'map' ? viewMap() : v === 'places' ? viewPlaces() : v === 'cam' ? viewCam() : viewSettings();
+  const html = v === 'llamar' ? viewLlamar() : v === 'home' ? viewHome() : v === 'goto' ? viewGoto() : v === 'travel' ? viewTravel() : v === 'map' ? viewMap() : v === 'places' ? viewPlaces() : v === 'cam' ? viewCam() : viewSettings();
   const el = $('view');
   const editing = el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
   if (html !== lastHTML && !editing && !dedoAbajo) { el.innerHTML = html; lastHTML = html; if (v === 'cam' && S.cam.on) { camSig = ''; drawCam(); } }
@@ -602,7 +675,7 @@ function render() {
 function renderLayer() {
   let h = '';
   if (!R.conectado) h = `<div class="conn">${ic('wifi')} Sin conexión con la silla. Reintentando…</div>`;
-  if (R.conectado && parado()) h = stopLayer();
+  if (R.conectado && parado() && (!LLAMAR || miLlamada())) h = stopLayer();
   else if (S.modal) h += S.modal();
   if ($('layer').innerHTML !== h) $('layer').innerHTML = h;
 }
@@ -619,7 +692,8 @@ Robot.on('estado', e => {
   if ((activo(v) || activo(prev.viaje)) && e.ubicacion !== 'ok' && prev.ubicacion === 'ok') S.vioPerdida = true;
   if (S.mapping && S.mapping.paso === 'curso' && prev.modo === 'procesar' && e.modo === 'navegar') { S.mapping = {paso: 'listo', mapa: e.mapa}; S.view = 'map'; }
   if (S.view === 'travel' && !v) S.view = 'goto';
-  if (prev.viaje && prev.viaje.estado !== 'llegado' && v && v.estado === 'llegado' && S.sound) pitido();
+  if (!LLAMAR && v && v.tipo === 'llamada' && activo(v) && !(prev.viaje && prev.viaje.tipo === 'llamada')) S.view = 'travel';   // someone called the chair: its tablet shows where it goes
+  if (prev.viaje && prev.viaje.estado !== 'llegado' && v && v.estado === 'llegado' && S.sound && (!LLAMAR || miLlamada())) pitido();
   mantenerPantalla(necesitaPantalla());
   render();
 });
@@ -636,7 +710,7 @@ async function mantenerPantalla(on) {
     else if (!on && wakeLock) { const w = wakeLock; wakeLock = null; await w.release(); }
   } catch (e) { wakeLock = null; } finally { pidiendo = false; }
 }
-const necesitaPantalla = () => viajeActivo() || S.cam.follow || E().modo === 'grabar';
+const necesitaPantalla = () => LLAMAR ? miLlamada() : viajeActivo() || S.cam.follow || E().modo === 'grabar';
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') mantenerPantalla(necesitaPantalla()); });
 Robot.on('conexion', async ok => {
   R.conectado = ok;

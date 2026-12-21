@@ -374,7 +374,7 @@ def llegar(enlace, estado="llegado"):
 
 def test_silla_libre_al_empezar(tmp_path):
     t, *_ = setup(tmp_path)
-    assert silla(t) == {"estado": "libre", "motivo": "", "de": None, "a": None, "aparato": None, "libre_en_s": None}
+    assert silla(t) == {"estado": "libre", "motivo": "", "de": None, "a": None, "aparato": None, "queda_s": None}
 
 
 def test_silla_no_disponible_con_motivo(tmp_path):
@@ -421,13 +421,21 @@ def test_de_es_el_lugar_mas_cercano(tmp_path):
     assert silla(t)["de"] == "Laboratorio" and t.estado()["viaje"]["origen"] == "Laboratorio"
 
 
-def test_libre_en_usa_nav2_o_la_velocidad(tmp_path):
+def test_queda_usa_nav2_o_la_velocidad(tmp_path):
     t, enlace, _, _ = setup(tmp_path)
     orden(t, "ir_a", lugar="Laboratorio")
     enlace.state = {**enlace.state, "viaje": {"estado": "en_camino", "metros_restantes": 8.0, "segundos_restantes": 25.0, "ruta": []}}
-    assert silla(t)["libre_en_s"] == 25.0
+    assert silla(t)["queda_s"] == 25.0
     enlace.state = {**enlace.state, "viaje": {"estado": "en_camino", "metros_restantes": 8.0, "segundos_restantes": 0.0, "ruta": []}}
-    assert silla(t)["libre_en_s"] == 20.0                  # 8 m at the default 0.4 m/s
+    assert silla(t)["queda_s"] == 20.0                  # 8 m at the default 0.4 m/s
+
+
+def test_llamada_da_lo_que_falta(tmp_path):
+    """Whoever called sees "llega en unos N min": the time left of a call under way too."""
+    t, enlace, _, _ = setup(tmp_path)
+    t._empezar_viaje("un punto del plano", 3.0, 4.0, 1.5, "llamada", "A")
+    en_camino(enlace)
+    assert silla(t)["estado"] == "buscando" and silla(t)["queda_s"] == 10.0
 
 
 def test_velocidad_medida(tmp_path):

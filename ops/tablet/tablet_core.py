@@ -138,12 +138,12 @@ class Tablet:
         return ""
 
     def _estado_silla(self, b, viaje):
-        s = {"estado": "libre", "motivo": "", "de": None, "a": None, "aparato": None, "libre_en_s": None}
+        s = {"estado": "libre", "motivo": "", "de": None, "a": None, "aparato": None, "queda_s": None}
         if viaje and viaje["estado"] in (*EN_MARCHA, "pausado"):
             s.update(estado="buscando" if self._tipo == "llamada" else "transportando", de=self._origen, a=self._lugar, aparato=self._aparato)
-            if s["estado"] == "transportando" and viaje["estado"] in EN_MARCHA and viaje["metros_restantes"] is not None:
+            if viaje["estado"] in EN_MARCHA and viaje["metros_restantes"] is not None:      # the time left: "llega en" for whoever called, "libre en" for the rest
                 seg = viaje["segundos_restantes"] or 0.0
-                s["libre_en_s"] = seg if seg > 0 else viaje["metros_restantes"] / self.velocidad()
+                s["queda_s"] = seg if seg > 0 else viaje["metros_restantes"] / self.velocidad()
         elif self._silla["ocupada"]:
             s.update(estado="ocupada", a=self._silla["a"], aparato=self._silla["aparato"])
         elif motivo := self._no_disponible(b):
@@ -325,7 +325,7 @@ class Tablet:
             pose = self._bridge()["pose"]
             desde, antes = (pose["x"], pose["y"]), 0.0
         else:                                         # carrying someone: first to its destination, then here
-            desde, antes = self._destino[:2], s["libre_en_s"]
+            desde, antes = self._destino[:2], s["queda_s"]
         metros = await asyncio.to_thread(r.metros, desde, p)
         if metros is None:
             raise Rechazo(NO_LLEGA)
