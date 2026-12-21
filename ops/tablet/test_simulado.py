@@ -116,6 +116,16 @@ def test_sim_perdida_vuelve_a_ok(tmp_path):
     assert e.ultimo()["ubicacion"] == "ok"
 
 
+def test_sim_llevar_pone_la_silla_donde_se_toca():
+    """The fake chair has no remote: «Llevar la silla aquí» on the places screen sets it there, facing the way it went."""
+    reloj = Reloj(4.0)
+    e = simulado.EnlaceFalso(reloj, inicio=(1.0, 1.0, 0.0))
+    reloj.t = 8.0                                          # located
+    e.enviar({"orden": "sim", "que": "llevar", "x": 1.0, "y": 3.0})
+    assert e.ultimo()["pose"] == {"x": 1.0, "y": 3.0, "yaw": 1.5707963267948966}
+    assert e.ultimo()["viaje"] is None
+
+
 def test_sim_bateria():
     e = simulado.EnlaceFalso(Reloj(4.0))
     e.enviar({"orden": "sim", "que": "bateria"})

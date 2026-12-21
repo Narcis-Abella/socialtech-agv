@@ -1,5 +1,6 @@
 """Checks of tablet_core.Tablet (the tablet server's decisions): no ROS, no board, no network. The bridge and the modes are small fakes; maps are real folders."""
 import asyncio
+import math
 import time
 
 import lugares
@@ -8,7 +9,7 @@ import rutas
 import tablet_core
 import test_rutas
 
-KEYS = {"tipo", "modo", "mapa", "ros", "ubicacion", "motivo", "pose", "viaje", "bateria", "parada", "grabacion", "procesado", "error", "silla"}
+KEYS = {"tipo", "modo", "mapa", "ros", "ubicacion", "motivo", "pose", "viaje", "bateria", "parada", "grabacion", "procesado", "error", "silla", "simulado"}
 
 
 class Reloj:
@@ -531,6 +532,38 @@ def setup_sala(tmp_path):
 
 def ir_a_enviados(enlace):
     return [m for m in enlace.sent if m["orden"] == "ir_a"]
+
+
+def test_guardar_lugar_tocando_el_plano(tmp_path):
+    """The second way to put a place: tapped on the plan, where the chair fits, with no yaw; the chair need not be there, nor know where it is."""
+    t, enlace, _, _, _ = setup_sala(tmp_path)
+    enlace.state = {**enlace.state, "ubicacion": "ubicandose", "pose": None}
+    assert orden(t, "guardar_lugar", nombre="Puerta", x=5.0, y=2.0)["ok"]          # on the wall: moved beside it
+    p = lugares.leer(tmp_path / "Sala")[-1]
+    assert p["nombre"] == "Puerta" and p["yaw"] is None and abs(p["x"] - 5.0) > 0.3 and abs(p["y"] - 2.0) <= 0.5
+    assert orden(t, "guardar_lugar", nombre="Fuera", x=50.0, y=2.0)["error"] == "Ahí no puede llegar"
+    assert orden(t, "guardar_lugar", nombre="Nada", x="a", y=2.0)["error"] == "Ese punto no es válido"
+
+
+def test_ir_a_un_lugar_sin_orientacion_llega_mirando_hacia_donde_va(tmp_path):
+    t, enlace, _, _, r = setup_sala(tmp_path)
+    orden(t, "guardar_lugar", nombre="Rincón", x=2.0, y=5.0)
+    assert orden(t, "ir_a", lugar="Rincón")["ok"]
+    (x0, y0), (x1, y1) = ([(1.0, 2.0)] + r.ruta((1.0, 2.0), (2.0, 5.0)))[-2:]
+    assert ir_a_enviados(enlace)[-1] == {"orden": "ir_a", "x": 2.0, "y": 5.0, "yaw": pytest.approx(math.atan2(y1 - y0, x1 - x0))}
+
+
+def test_sim_llevar(tmp_path):
+    t, enlace, _, _, _ = setup_sala(tmp_path)
+    assert orden(t, "sim", que="llevar", x=2.0, y=5.0)["error"] == "Orden no disponible"     # only the simulator: a real chair goes with its remote
+    t.simulado = True
+    assert t.estado()["simulado"] is True
+    assert orden(t, "sim", que="llevar", x=5.0, y=2.0)["ok"]                         # on the wall: beside it
+    m = enlace.sent[-1]
+    assert m["orden"] == "sim" and m["que"] == "llevar" and abs(m["x"] - 5.0) > 0.3
+    orden(t, "ir_a", lugar="Ventana")
+    en_camino(enlace)
+    assert orden(t, "sim", que="llevar", x=2.0, y=5.0)["error"] == "Termina o cancela el viaje primero"
 
 
 def test_estimar_libre(tmp_path):

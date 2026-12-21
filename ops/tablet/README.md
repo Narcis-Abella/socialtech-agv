@@ -44,10 +44,10 @@ it shows PARAR: a phone left open in a pocket does not keep the chair going.
 ## Protocol
 
 Tablet to server, `{"orden": …, "id": optional, …}`: `ir_a {lugar}`, `pausar`, `seguir`, `cancelar`, `parar`, `soltar_parada`, `latido` (every 0.5 s),
-`empezar_mapeado {nombre, pin}`, `terminar_mapeado`, `descartar_mapeado`, `guardar_lugar {nombre}` (the chair's pose now), `borrar_lugar {nombre}`,
+`empezar_mapeado {nombre, pin}`, `terminar_mapeado`, `descartar_mapeado`, `guardar_lugar {nombre}` (the chair's pose now) or `guardar_lugar {nombre, x, y}` (a point tapped on the plan, moved to where the chair fits, with no yaw: a trip there arrives facing the way it came), `borrar_lugar {nombre}`,
 `usar_mapa {mapa}`, `borrar_mapa {mapa, pin}`, the call page's `estimar {x, y}` (the answer adds `segundos` or the `motivo` there is none),
 `llamar {x, y, aparato}` and `cancelar_llamada {aparato}` (`aparato`: the device's own id), the chair tablet's `dejar_libre`, and with `--simulado` only
-`sim {que: obstaculo | perdida | bateria | sin_vista | fallo}`.
+`sim {que: obstaculo | perdida | bateria | sin_vista | fallo}`, and `sim {que: llevar, x, y}` (the fake chair has no remote: the places screen sets it where it was tapped).
 
 Server to tablet: `{"tipo": "respuesta", "id", "ok", "error"}` for each order with an id (the error is the sentence the tablet shows), `{"tipo": "mapas",
 "mapas": [{nombre, fecha, ancho, alto, resolucion, origen, lugares}]}` on connect and when maps or places change, and `{"tipo": "estado", modo, mapa, ros,

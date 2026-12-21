@@ -42,7 +42,7 @@ const ic = (n, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24">${ICON[n]}
 const R = {estado: null, mapas: [], conectado: false, simulado: false};
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('iqs-prefs') || '{}'); } catch (e) { return {}; } })();
 const S = {
-  view: 'home', sel: null, setTab: 'perfil', modal: null, tech: false, pin: null,
+  view: 'home', sel: null, setTab: 'perfil', modal: null, tech: false, pin: null, nuevoLugar: null,
   lang: prefs.lang || 'es', big: !!prefs.big, sound: prefs.sound !== false, user: prefs.user || 'Jorge', speed: prefs.speed || 'normal',
   theme: (() => { try { return localStorage.getItem('iqs-tema') || 'dark'; } catch (e) { return 'dark'; } })(),
   mapping: null,          // {paso: 'preparar' | 'curso' | 'listo', nombre, mapa}
@@ -114,7 +114,7 @@ function mapaSVG(m, {sel = null, clickable = false, ruta = null, toque = false, 
     lin = `<polyline class="route" style="stroke-width:${6 * k}" points="${pts}"/><polyline class="flow" style="stroke-width:${2.5 * k};stroke-dasharray:${2 * k} ${16 * k}" points="${pts}"/>`;
   }
   let yo = '';
-  if (tu) { const [px, py] = P(tu.x, tu.y); yo = `<g class="pin sel tu" transform="translate(${px} ${py}) scale(${k})"><circle r="13"/><text y="-22">Tú</text></g>`; }
+  if (tu) { const [px, py] = P(tu.x, tu.y); yo = `<g class="pin sel tu" transform="translate(${px} ${py}) scale(${k})"><circle r="13"/><text y="-22">${esc(tu.texto || 'Tú')}</text></g>`; }
   return `<svg class="map" viewBox="${x0} ${y0} ${x1 - x0} ${y1 - y0}" preserveAspectRatio="xMidYMid meet" ${toque ? 'onclick="tocarPlano(evt)"' : ''}><clipPath id="marco"><rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/></clipPath><image class="plano" clip-path="url(#marco)" href="/mapas/${encodeURIComponent(m.nombre)}.png" x="0" y="0" width="${W}" height="${H}"/>${lin}${pins}${rob}${yo}</svg>`;
 }
 function lugarCercano(m, pose, maxM = 3) {
@@ -143,6 +143,7 @@ function renderTop() {
 let LOGO = '';
 
 function nav(v) {
+  S.nuevoLugar = null;
   if (v === 'goto' && viajeActivo()) v = 'travel';
   if (v !== 'cam' && S.view === 'cam' && !S.cam.follow) camOff(true);
   if (v === 'map' && !S.mapping && !['grabar', 'procesar'].includes(E().modo)) return startMapping();
@@ -306,11 +307,13 @@ function viewLlamar() {
   const ruta = v && ['en_camino', 'esperando'].includes(v.estado) ? v.ruta : null;
   return `<div class="goto llamar"><div class="mapwrap">${mapaSVG(m, {sel: s.estado === 'transportando' ? s.a : null, ruta, toque: !mia, tu: punto})}</div><div class="side">${h}</div></div>`;
 }
-function tocarPlano(ev) {                  // a tap on the plan: a point in metres, and its estimate
+function tocarPlano(ev) {                  // a tap on the plan, in metres: a new place on the places screen; on /llamar where you are, and its estimate
   const m = activeMap(), svg = ev.currentTarget, q = svg.createSVGPoint();
   q.x = ev.clientX; q.y = ev.clientY;
   const p = q.matrixTransform(svg.getScreenCTM().inverse());
-  S.llamar = {punto: {x: m.origen[0] + p.x * m.resolucion, y: m.origen[1] + (m.alto - p.y) * m.resolucion}, est: null};
+  const punto = {x: m.origen[0] + p.x * m.resolucion, y: m.origen[1] + (m.alto - p.y) * m.resolucion};
+  if (S.view === 'places') { S.nuevoLugar = punto; return render(); }
+  S.llamar = {punto, est: null};
   render(); estimarAhora();
 }
 async function estimarAhora() {
@@ -532,12 +535,15 @@ function viewPlaces() {
   const m = activeMap();
   if (!m) return `<div class="pad"><h2>Lugares</h2><p class="mute">Elige primero un mapa en Ajustes → Mapas.</p></div>`;
   const why = !R.conectado ? 'No hay conexión con la silla.' : !navegando() ? 'La silla no está en modo navegar.' : !ubicada() ? 'La silla no sabe dónde está: espera a que se ubique.' : '';
+  const P = S.nuevoLugar;   // two ways to put a place: tap it on the plan, or drive the chair there with its remote
   return `<div class="rec" style="grid-template-columns:1fr 360px">
-    <div class="mapwrap">${mapaSVG(m)}</div>
+    <div class="mapwrap">${mapaSVG(m, {toque: true, tu: P && {...P, texto: 'Nuevo lugar'}})}</div>
     <div class="recside">
       <span class="lbl">${esc(bonito(m.nombre))}</span><h3>Lugares</h3>
-      <p class="mute" style="font-size:15px">Lleva la silla con el mando hasta el sitio y pulsa «Guardar aquí».</p>
-      <button class="btn pri" ${why ? 'disabled' : ''} onclick="guardarAqui()">${ic('pin')} Guardar aquí</button>
+      <p class="mute" style="font-size:15px">Toca en el plano dónde está el sitio, o lleva la silla con el mando hasta allí.</p>
+      <button class="btn ${P ? 'pri' : ''}" ${P ? '' : 'disabled'} onclick="guardarPunto()">${ic('pin')} Guardar este punto</button>
+      ${P && E().simulado ? `<button class="btn" onclick="llevarAqui()">Llevar la silla aquí (simulador)</button>` : ''}
+      <button class="btn ${P ? '' : 'pri'}" ${why ? 'disabled' : ''} onclick="guardarAqui()">Guardar donde está la silla</button>
       ${why ? `<p class="why" style="color:var(--warn);font-weight:500">${why}</p>` : ''}
       <div class="plist">${m.lugares.map((p, i) => `<div>${esc(p.nombre)}<button onclick="quitarLugar(${i})">Quitar</button></div>`).join('') || '<p class="mute">Aún no hay lugares.</p>'}</div>
       <button class="btn ghost" style="margin-top:auto" onclick="nav('settings')">Volver</button>
@@ -547,6 +553,15 @@ function guardarAqui() {
   const m = activeMap(), p = lugarCercano(m, E().pose, 0.5);
   if (p) toast(`Ya hay un lugar aquí: «${p.nombre}»`);
   askName('¿Cómo se llama este lugar?', `Lugar ${m ? m.lugares.length + 1 : 1}`, async nombre => { const r = await ord('guardar_lugar', {nombre}); if (r.ok) toast(`Guardado «${nombre}»`); });
+}
+function guardarPunto() {
+  const m = activeMap(), P = S.nuevoLugar;
+  if (!m || !P) return;
+  askName('¿Cómo se llama este lugar?', `Lugar ${m.lugares.length + 1}`, async nombre => { const r = await ord('guardar_lugar', {nombre, ...P}); if (r.ok) { S.nuevoLugar = null; toast(`Guardado «${nombre}»`); render(); } });
+}
+async function llevarAqui() {             // the simulator's stand-in for the remote
+  const r = await ord('sim', {que: 'llevar', ...S.nuevoLugar});
+  if (r.ok) { S.nuevoLugar = null; render(); } else toast(r.error);
 }
 function quitarLugar(i) {
   const m = activeMap(); if (!m || !m.lugares[i]) return;

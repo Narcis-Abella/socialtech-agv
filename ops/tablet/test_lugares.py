@@ -13,6 +13,13 @@ def test_guardar_y_leer_ida_y_vuelta(tmp_path):
                    {"nombre": "Aula 3", "x": -3.0, "y": 4.0, "yaw": -3.1}]
 
 
+def test_lugar_sin_orientacion(tmp_path):
+    """A place put by tapping the plan: no yaw chosen, the chair arrives facing the way it came."""
+    lugares.guardar(tmp_path, "Puerta", 1.5, -2.25)
+    assert (tmp_path / "places.yaml").read_text() == '- {name: "Puerta", x: 1.5, y: -2.25}\n'
+    assert lugares.leer(tmp_path) == [{"nombre": "Puerta", "x": 1.5, "y": -2.25, "yaw": None}]
+
+
 def test_comillas_y_dos_puntos_en_el_nombre(tmp_path):
     lugares.guardar(tmp_path, 'Sala "B": planta 1', 0.0, 0.0, 0.0)
     assert lugares.leer(tmp_path)[0]["nombre"] == 'Sala "B": planta 1'

@@ -39,6 +39,12 @@ NO_LLEGA = "Ahí no puede llegar"
 NO_ES_TUYA = "Esta llamada no es tuya"
 
 
+def _mirando(ruta):
+    """The heading of a route's last stretch: arriving facing the way it came."""
+    (x0, y0), (x1, y1) = ruta[-2:]
+    return math.atan2(y1 - y0, x1 - x0)
+
+
 class Rechazo(Exception):
     """An order refused: its text goes to the tablet as is."""
 
@@ -169,7 +175,8 @@ class Tablet:
         return {"tipo": "estado", "modo": m["modo"], "mapa": m["mapa"], "ros": bool(getattr(self.enlace, "conectado", b != {})),
                 "ubicacion": b.get("ubicacion", "desconocida"), "motivo": b.get("motivo", ""), "pose": b.get("pose"),
                 "viaje": viaje, "bateria": b.get("bateria"), "parada": bool(b.get("parada", False)),
-                "grabacion": m["grabacion"], "procesado": m["procesado"], "error": self._error or m["error"], "silla": self._estado_silla(b, viaje)}
+                "grabacion": m["grabacion"], "procesado": m["procesado"], "error": self._error or m["error"], "silla": self._estado_silla(b, viaje),
+                "simulado": self.simulado}
 
     def mapas_msg(self):
         return {"tipo": "mapas", "mapas": mapas.listar(self.raiz)}
@@ -253,11 +260,19 @@ class Tablet:
         self._t_latido = self.reloj()
 
     async def _o_ir_a(self, msg):
-        mapa, _ = self._puede_ir()
+        mapa, pose = self._puede_ir()
         sitio = next((p for p in lugares.leer(mapas.carpeta(self.raiz, mapa)) if p["nombre"] == msg["lugar"]), None)
         if sitio is None:
             raise Rechazo("Ese lugar no está en el mapa activo")
-        self._empezar_viaje(sitio["nombre"], sitio["x"], sitio["y"], sitio["yaw"], "transporte")
+        yaw = sitio["yaw"]
+        if yaw is None:                               # a place tapped on the plan: arriving facing the way it came, straight there if the plan has no way
+            desde = (pose["x"], pose["y"])
+            try:
+                ruta = [desde] + await asyncio.to_thread((await self._rutas(mapa)).ruta, desde, (sitio["x"], sitio["y"]))
+            except ValueError:
+                ruta = [desde, (sitio["x"], sitio["y"])]
+            yaw = _mirando(ruta)
+        self._empezar_viaje(sitio["nombre"], sitio["x"], sitio["y"], yaw, "transporte")
 
     async def _o_pausar(self, msg):
         if not self._en_marcha():
@@ -345,8 +360,7 @@ class Tablet:
         except ValueError:
             raise Rechazo(NO_LLEGA) from None
         self._puede_llamar()                          # again, with no await from here to the goal: of two calls at once, the first one wins
-        (x0, y0), (x1, y1) = ruta[-2:]
-        yaw = math.atan2(y1 - y0, x1 - x0)           # arriving facing the way it came
+        yaw = _mirando(ruta)
         cerca = self._cercano(mapa, *p)
         self._empezar_viaje(f"cerca de {cerca}" if cerca else "un punto del plano", p[0], p[1], yaw, "llamada", str(msg["aparato"])[:64])
 
@@ -393,9 +407,14 @@ class Tablet:
         await self.modos.terminar_grabacion(False)
 
     async def _o_guardar_lugar(self, msg):
+        """Where the chair stands, or, with x and y, a point tapped on the plan (moved to where the chair fits; no yaw)."""
         mapa = self._mapa_activo()
-        pose = self._ubicada()["pose"]
-        lugares.guardar(mapas.carpeta(self.raiz, mapa), msg["nombre"], pose["x"], pose["y"], pose["yaw"])
+        if msg.get("x") is not None:
+            _, p = await self._hasta(mapa, self._punto(msg))
+            lugares.guardar(mapas.carpeta(self.raiz, mapa), msg["nombre"], *p)
+        else:
+            pose = self._ubicada()["pose"]
+            lugares.guardar(mapas.carpeta(self.raiz, mapa), msg["nombre"], pose["x"], pose["y"], pose["yaw"])
         self.version_mapas += 1
 
     async def _o_borrar_lugar(self, msg):
@@ -419,7 +438,12 @@ class Tablet:
     async def _o_sim(self, msg):
         if not self.simulado:
             raise Rechazo("Orden no disponible")
-        if msg["que"] != "ninguno":
+        if msg["que"] == "llevar":                    # the fake chair has no remote: set it where the places screen was tapped
+            if self._hay_viaje():
+                raise Rechazo("Termina o cancela el viaje primero")
+            _, p = await self._hasta(self._mapa_activo(), self._punto(msg))
+            self.enlace.enviar({"orden": "sim", "que": "llevar", "x": p[0], "y": p[1]})
+        elif msg["que"] != "ninguno":
             self.enlace.enviar({"orden": "sim", "que": msg["que"]})
 
     # ------------------------------------------------------------------ every 0.1 s

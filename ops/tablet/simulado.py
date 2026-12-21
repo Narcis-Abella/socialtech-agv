@@ -170,6 +170,10 @@ class EnlaceFalso:
                 self.sin_vista = True
             elif que == "fallo" and self._viaje is not None:      # Nav2 gives up on the goal
                 self._ruta, self._viaje = [], "fallido"
+            elif que == "llevar":                                  # the remote a real chair has: set it where the places screen was tapped
+                x, y = float(msg["x"]), float(msg["y"])
+                yaw = math.atan2(y - self.pose["y"], x - self.pose["x"]) if (x, y) != (self.pose["x"], self.pose["y"]) else self.pose["yaw"]
+                self.pose = {"x": x, "y": y, "yaw": yaw}
 
     def ultimo(self):
         t = self.reloj()
