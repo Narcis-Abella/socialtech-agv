@@ -4,7 +4,7 @@ import asyncio
 import lugares
 import tablet_core
 
-KEYS = {"tipo", "modo", "mapa", "ros", "ubicacion", "motivo", "pose", "viaje", "bateria", "parada", "grabacion", "procesado", "error"}
+KEYS = {"tipo", "modo", "mapa", "ros", "ubicacion", "motivo", "pose", "viaje", "bateria", "parada", "grabacion", "procesado", "error", "silla"}
 
 
 class Reloj:
@@ -296,7 +296,8 @@ def test_viaje_cortado_por_el_supervisor_queda_pausado(tmp_path):
     run(t.tick())
     enlace.state = {**enlace.state, "viaje": None, "ubicacion": "perdida"}
     run(t.tick())
-    assert t.estado()["viaje"] == {"lugar": "Laboratorio", "estado": "pausado", "metros_restantes": None, "segundos_restantes": None, "ruta": []}
+    assert t.estado()["viaje"] == {"lugar": "Laboratorio", "estado": "pausado", "metros_restantes": None, "segundos_restantes": None, "ruta": [],
+                                   "tipo": "transporte", "origen": None}
 
 
 def test_comprobar_pin(tmp_path):
@@ -332,7 +333,8 @@ def test_viaje_aceptado_se_ve_antes_de_que_lo_anuncie_el_bridge(tmp_path):
     t, enlace, _, reloj = setup(tmp_path)
     orden(t, "ir_a", lugar="Laboratorio")
     reloj.t = 0.3
-    assert t.estado()["viaje"] == {"lugar": "Laboratorio", "estado": "en_camino", "metros_restantes": None, "segundos_restantes": None, "ruta": []}
+    assert t.estado()["viaje"] == {"lugar": "Laboratorio", "estado": "en_camino", "metros_restantes": None, "segundos_restantes": None, "ruta": [],
+                                   "tipo": "transporte", "origen": None}
     en_camino(enlace)
     orden(t, "pausar")
     enlace.state = {**enlace.state, "viaje": None}
@@ -355,3 +357,148 @@ def test_salir_de_navegar_olvida_el_viaje(tmp_path):
     run(t.tick())
     assert t.estado()["viaje"] is None
     assert orden(t, "seguir")["error"] == "No hay ningún viaje que seguir"
+
+
+# ------------------------------------------------------------------ the chair's shared state (calling it from another device)
+def silla(t):
+    return t.estado()["silla"]
+
+
+def llegar(enlace, estado="llegado"):
+    enlace.state = {**enlace.state, "viaje": {"estado": estado, "metros_restantes": 0.0, "segundos_restantes": 0.0, "ruta": []}}
+
+
+def test_silla_libre_al_empezar(tmp_path):
+    t, *_ = setup(tmp_path)
+    assert silla(t) == {"estado": "libre", "motivo": "", "de": None, "a": None, "aparato": None, "libre_en_s": None}
+
+
+def test_silla_no_disponible_con_motivo(tmp_path):
+    t, enlace, modos, _ = setup(tmp_path)
+    enlace.state = {**enlace.state, "parada": True}
+    assert silla(t)["estado"] == "no_disponible" and silla(t)["motivo"] == "La silla está parada"
+    enlace.state = {**enlace.state, "parada": False, "ubicacion": "ubicandose", "pose": None}
+    assert silla(t)["motivo"] == "La silla no sabe dónde está"
+    enlace.conectado = False
+    assert silla(t)["motivo"] == "No hay conexión con la silla"
+    modos.estado = {**modos.estado, "modo": "grabar", "mapa": None}      # the bridge is off while recording: that is the reason, not the link
+    assert silla(t)["motivo"] == "La silla no está en modo navegar"
+
+
+def test_ir_a_es_transporte_y_ocupa(tmp_path):
+    t, enlace, _, _ = setup(tmp_path)
+    orden(t, "ir_a", lugar="Laboratorio")
+    assert silla(t)["estado"] == "transportando"            # before the bridge's first report too
+    en_camino(enlace)
+    s = silla(t)
+    assert s["estado"] == "transportando" and s["a"] == "Laboratorio" and t.estado()["viaje"]["tipo"] == "transporte"
+    llegar(enlace)
+    assert silla(t)["estado"] == "ocupada" and silla(t)["a"] == "Laboratorio"
+    assert orden(t, "dejar_libre")["ok"] and silla(t)["estado"] == "libre"
+
+
+def test_transporte_cancelado_sigue_ocupada(tmp_path):
+    """Whoever asked for the trip from the chair's tablet is still sitting on it."""
+    t, enlace, _, _ = setup(tmp_path)
+    orden(t, "ir_a", lugar="Laboratorio")
+    en_camino(enlace)
+    orden(t, "cancelar")
+    enlace.state = {**enlace.state, "viaje": None}
+    assert silla(t)["estado"] == "ocupada"
+
+
+def test_de_es_el_lugar_mas_cercano(tmp_path):
+    t, enlace, _, _ = setup(tmp_path)
+    orden(t, "ir_a", lugar="Cafetería")
+    assert silla(t)["de"] is None                          # (1, 2) is more than 3 m from every place
+    orden(t, "cancelar")
+    enlace.state = {**enlace.state, "pose": {"x": 4.0, "y": 1.5, "yaw": 0.0}}
+    orden(t, "ir_a", lugar="Cafetería")
+    assert silla(t)["de"] == "Laboratorio" and t.estado()["viaje"]["origen"] == "Laboratorio"
+
+
+def test_libre_en_usa_nav2_o_la_velocidad(tmp_path):
+    t, enlace, _, _ = setup(tmp_path)
+    orden(t, "ir_a", lugar="Laboratorio")
+    enlace.state = {**enlace.state, "viaje": {"estado": "en_camino", "metros_restantes": 8.0, "segundos_restantes": 25.0, "ruta": []}}
+    assert silla(t)["libre_en_s"] == 25.0
+    enlace.state = {**enlace.state, "viaje": {"estado": "en_camino", "metros_restantes": 8.0, "segundos_restantes": 0.0, "ruta": []}}
+    assert silla(t)["libre_en_s"] == 20.0                  # 8 m at the default 0.4 m/s
+
+
+def test_velocidad_medida(tmp_path):
+    t, enlace, _, reloj = setup(tmp_path)
+    assert t.velocidad() == 0.4
+    orden(t, "ir_a", lugar="Laboratorio")
+    en_camino(enlace)
+    for i in range(1, 121):                                 # 12 s at 0.25 m/s, a tick every 0.1 s
+        reloj.t = i * 0.1
+        enlace.state = {**enlace.state, "pose": {"x": 1.0 + 0.025 * i, "y": 2.0, "yaw": 0.0}}
+        orden(t, "latido")
+        run(t.tick())
+    assert abs(t.velocidad() - 0.25) < 0.01
+
+
+def test_ocupada_sobrevive_al_reinicio(tmp_path):
+    t, enlace, modos, reloj = setup(tmp_path)
+    orden(t, "ir_a", lugar="Laboratorio")
+    assert tablet_core.Tablet(modos, Enlace(), tmp_path, "1234", reloj=reloj).estado()["silla"]["estado"] == "ocupada"
+    en_camino(enlace)
+    run(t.tick())
+    llegar(enlace)
+    assert orden(t, "dejar_libre")["ok"]
+    assert tablet_core.Tablet(modos, Enlace(), tmp_path, "1234", reloj=reloj).estado()["silla"]["estado"] == "libre"
+
+
+def test_dejar_libre_en_viaje_se_rechaza(tmp_path):
+    t, enlace, _, _ = setup(tmp_path)
+    orden(t, "ir_a", lugar="Laboratorio")
+    en_camino(enlace)
+    assert orden(t, "dejar_libre")["error"] == "Termina o cancela el viaje primero"
+
+
+def test_seguir_reenvia_el_destino(tmp_path):
+    t, enlace, _, _ = setup(tmp_path)
+    t._empezar_viaje("un punto del plano", 3.0, 4.0, 1.5, "llamada", "A")
+    en_camino(enlace)
+    orden(t, "pausar")
+    enlace.state = {**enlace.state, "viaje": None}
+    orden(t, "seguir")
+    assert enlace.sent[-1] == {"orden": "ir_a", "x": 3.0, "y": 4.0, "yaw": 1.5}
+    assert silla(t)["estado"] == "buscando" and silla(t)["aparato"] == "A" and t.estado()["viaje"]["tipo"] == "llamada"
+
+
+def test_llegada_vieja_no_cuenta_para_un_viaje_nuevo(tmp_path):
+    """The bridge reports the last trip's arrival for some tenths after a new goal: a call just made must not count as arrived."""
+    t, enlace, _, _ = setup(tmp_path)
+    llegar(enlace)
+    t._empezar_viaje("un punto del plano", 3.0, 4.0, 1.5, "llamada", "A")
+    run(t.tick())
+    assert silla(t)["estado"] == "buscando"
+
+
+def test_llamada_que_llega_ocupa_y_la_que_falla_libera(tmp_path):
+    t, enlace, _, _ = setup(tmp_path)
+    t._empezar_viaje("un punto del plano", 3.0, 4.0, 1.5, "llamada", "A")
+    en_camino(enlace)
+    run(t.tick())
+    llegar(enlace)
+    assert silla(t)["estado"] == "ocupada" and silla(t)["aparato"] == "A"
+    orden(t, "dejar_libre")
+    t._empezar_viaje("un punto del plano", 3.0, 4.0, 1.5, "llamada", "B")
+    en_camino(enlace)
+    run(t.tick())
+    llegar(enlace, "fallido")
+    assert silla(t)["estado"] == "libre"
+
+
+def test_llamada_termina_al_cambiar_de_modo(tmp_path):
+    t, enlace, modos, _ = setup(tmp_path)
+    t._empezar_viaje("un punto del plano", 3.0, 4.0, 1.5, "llamada", "A")
+    en_camino(enlace)
+    run(t.tick())
+    modos.estado = {**modos.estado, "modo": "grabar", "mapa": None}
+    run(t.tick())
+    modos.estado = {**modos.estado, "modo": "navegar", "mapa": "Planta_0"}
+    enlace.state = {**enlace.state, "viaje": None}
+    assert silla(t)["estado"] == "libre" and silla(t)["aparato"] is None
