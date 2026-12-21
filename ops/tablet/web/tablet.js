@@ -312,8 +312,18 @@ function pintarGrabacion() {
 // V keeps every 5 cm cell seen ("x,y" in cm, their lower-left corner), the path, the chair and the last scan. Two canvases: below, what was seen (only ever
 // added to); above, the current scan in the route's green, the path and the chair, redrawn with every scan. The frame fits itself: when something seen falls
 // outside it, it is computed again and everything is redrawn from V.
-const V = {nombre: null, pared: new Set(), suelo: new Set(), camino: [], pose: null, barrido: null, senal: 0, tUlt: 0, tGo: 0, caja: null, lienzo: null};
-const vistaNueva = nombre => Object.assign(V, {nombre, pared: new Set(), suelo: new Set(), camino: [], pose: null, barrido: null, senal: 0, tUlt: 0, tGo: 0, caja: null});
+// The frame counts only the square metres with BLOQUE_MIN cells or more (V.bloques), the path and the chair: a stray reflection far away stays out of it.
+const BLOQUE_MIN = 3;
+const V = {nombre: null, pared: new Set(), suelo: new Set(), bloques: new Map(), camino: [], pose: null, barrido: null, senal: 0, tUlt: 0, tGo: 0, caja: null, lienzo: null};
+const vistaNueva = nombre => Object.assign(V, {nombre, pared: new Set(), suelo: new Set(), bloques: new Map(), camino: [], pose: null, barrido: null, senal: 0, tUlt: 0, tGo: 0, caja: null});
+const bloque = k => { const c = k.indexOf(','); return Math.floor(k.slice(0, c) / 100) + ',' + Math.floor(k.slice(c + 1) / 100); };
+function anadirCelda(set, k) {      // -> true when the cell is new
+  if (set.has(k)) return false;
+  set.add(k);
+  const b = bloque(k);
+  V.bloques.set(b, (V.bloques.get(b) || 0) + 1);
+  return true;
+}
 function textoSenal() {
   const ahora = performance.now();
   if (!V.tUlt) return V.tGo && ahora - V.tGo > 15000 ? ['mal', 'Vista no disponible: la grabación sigue'] : ['', 'Preparando la vista…'];
@@ -323,7 +333,8 @@ function textoSenal() {
 function encuadrar(W, H) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const mete = (x, y) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); };
-  for (const set of [V.pared, V.suelo]) for (const k of set) { const c = k.indexOf(','); mete(k.slice(0, c) / 100, k.slice(c + 1) / 100); }
+  for (const [b, n] of V.bloques) if (n >= BLOQUE_MIN) { const c = b.indexOf(','), x = +b.slice(0, c), y = +b.slice(c + 1); mete(x, y); mete(x + 1, y + 1); }
+  V.camino.forEach(([x, y]) => mete(x, y));
   if (V.pose) mete(V.pose.x, V.pose.y);
   if (x0 === Infinity) x0 = x1 = y0 = y1 = 0;
   const M = 2, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;                  // 2 m of margin: it does not reframe with every step
@@ -338,7 +349,8 @@ function pintarVista(nuevas = []) {
   let todo = false;
   if (f !== V.lienzo || f.width !== W || f.height !== H) { V.lienzo = f; f.width = b.width = W; f.height = b.height = H; todo = true; }
   const fuera = (x, y) => !V.caja || x < V.caja.x0 || x + .05 > V.caja.x1 || y < V.caja.y0 || y + .05 > V.caja.y1;
-  if (!V.caja || (V.pose && fuera(V.pose.x, V.pose.y)) || nuevas.some(([x, y]) => fuera(x / 100, y / 100))) { encuadrar(W, H); todo = true; }
+  const cuenta = ([x, y]) => fuera(x / 100, y / 100) && V.bloques.get(bloque(x + ',' + y)) >= BLOQUE_MIN;
+  if (!V.caja || (V.pose && fuera(V.pose.x, V.pose.y)) || nuevas.some(cuenta)) { encuadrar(W, H); todo = true; }
   const {x0, y0, s} = V.caja, lado = Math.max(1, .05 * s);
   const P = (x, y) => [(x - x0) * s, H - (y - y0) * s];
   const css = getComputedStyle(f.parentNode), color = n => css.getPropertyValue(n).trim();
@@ -372,15 +384,15 @@ function pintarVista(nuevas = []) {
 }
 Robot.on('vista_todo', m => {
   vistaNueva(V.nombre);
-  m.pared.forEach(([x, y]) => V.pared.add(x + ',' + y));
-  m.suelo.forEach(([x, y]) => V.suelo.add(x + ',' + y));
+  m.pared.forEach(([x, y]) => anadirCelda(V.pared, x + ',' + y));
+  m.suelo.forEach(([x, y]) => anadirCelda(V.suelo, x + ',' + y));
   V.camino = m.camino.slice();
   V.lienzo = null; pintarVista();
 });
 Robot.on('vista', m => {
   const nuevas = [];
-  for (const [x, y] of m.suelo) { const k = x + ',' + y; if (!V.suelo.has(k)) { V.suelo.add(k); if (!V.pared.has(k)) nuevas.push([x, y, false]); } }
-  for (const [x, y] of m.pared) { const k = x + ',' + y; if (!V.pared.has(k)) { V.pared.add(k); nuevas.push([x, y, true]); } }
+  for (const [x, y] of m.suelo) { const k = x + ',' + y; if (anadirCelda(V.suelo, k) && !V.pared.has(k)) nuevas.push([x, y, false]); }
+  for (const [x, y] of m.pared) if (anadirCelda(V.pared, x + ',' + y)) nuevas.push([x, y, true]);
   if (m.pose) {
     const c = V.camino[V.camino.length - 1];
     if (!c || Math.hypot(m.pose.x - c[0], m.pose.y - c[1]) >= .2) V.camino.push([m.pose.x, m.pose.y]);
