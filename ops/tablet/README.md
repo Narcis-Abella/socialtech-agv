@@ -47,7 +47,8 @@ of the scan's walls (0.10-1.80 m, the band of the 2D map) and floor, in FAST-LIO
 at once with `senal` (scans in the last second) and `giro`, and sends `{"tipo": "vista_todo", pared, suelo, camino, giro}` (everything seen, a path point
 every 20 cm) to a tablet that connects mid-recording. `giro` (degrees, counterclockwise) turns the drawing so the walls are straight and the plan
 landscape, as `make_map.sh` will turn the map (`vista.giro`, every 3 s in a thread, from every wall cell; a turn only 2 % straighter than the one in use
-does not move the view, and it keeps its quarter turn while the plan is about as tall as wide). A new recording starts empty. It is a preview: the map is `make_map.sh`'s, afterwards. `--simulado --demo` makes the
+does not move the view, and it keeps its quarter turn while the plan is about as tall as wide). The tablet leaves stray cells out (reflections, things seen through a window): it draws a cell once its group, cells under 10 cm
+apart, has 100 (5 m of wall). A new recording starts empty. It is a preview: the map is `make_map.sh`'s, afterwards. `--simulado --demo` makes the
 same messages from a real run's trajectory, with rays cast over its plan.
 
 ## Tests

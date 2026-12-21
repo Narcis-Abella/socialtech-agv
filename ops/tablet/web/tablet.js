@@ -312,24 +312,51 @@ function pintarGrabacion() {
 // V keeps every 5 cm cell seen ("x,y" in cm, their lower-left corner), the path, the chair and the last scan. Two canvases: below, what was seen (only ever
 // added to); above, the current scan in the route's green, the path and the chair, redrawn with every scan. The frame fits itself: when something seen falls
 // outside it, it is computed again and everything is redrawn from V.
-// The frame counts only the square metres with BLOQUE_MIN cells or more (V.bloques), the path and the chair: a stray reflection far away stays out of it.
+// Stray cells (reflections, things seen through a window, sensor noise) come in small groups on their own; a wall is a long run of touching cells. A cell is
+// drawn, in the frame and in the current scan, once its group (cells under 10 cm apart: union-find in V.padre, V.tam, V.miembros) has GRUPO_MIN cells: a
+// group that grows, or joins a big one, shows up then. V.vistas holds the cells drawn; the frame fits them, the path and the chair.
 // Everything is drawn turned by V.giro degrees (the server's vista.giro): the walls straight and the plan landscape, as make_map.sh will leave the map.
-const BLOQUE_MIN = 3;
-const V = {nombre: null, pared: new Set(), suelo: new Set(), bloques: new Map(), camino: [], pose: null, barrido: null, senal: 0, tUlt: 0, tGo: 0, caja: null, lienzo: null, giro: 0, c: 1, s: 0};
-const vistaNueva = nombre => Object.assign(V, {nombre, pared: new Set(), suelo: new Set(), bloques: new Map(), camino: [], pose: null, barrido: null, senal: 0, tUlt: 0, tGo: 0, caja: null, giro: 0, c: 1, s: 0});
+const GRUPO_MIN = 100;   // cells, 5 m of wall. On the board's replay of a 6 min run the building is one group of 21,447 and no stray group has more than 47
+const vacia = () => ({pared: new Set(), suelo: new Set(), padre: new Map(), tam: new Map(), miembros: new Map(), vistas: new Set(), camino: [], pose: null, barrido: null,
+  senal: 0, tUlt: 0, tGo: 0, caja: null, giro: 0, c: 1, s: 0});
+const V = {nombre: null, lienzo: null, ...vacia()};
+const vistaNueva = nombre => Object.assign(V, {nombre, ...vacia()});
 function ponerGiro(g) {             // a new turn: the frame and everything drawn start again
   if (g === V.giro) return;
   const a = g * Math.PI / 180;
   Object.assign(V, {giro: g, c: Math.cos(a), s: Math.sin(a), caja: null});
 }
 const G = (x, y) => [V.c * x - V.s * y, V.s * x + V.c * y];   // metres seen -> metres drawn
-const bloque = k => { const c = k.indexOf(','); return Math.floor(k.slice(0, c) / 100) + ',' + Math.floor(k.slice(c + 1) / 100); };
-function anadirCelda(set, k) {      // -> true when the cell is new
-  if (set.has(k)) return false;
+const centro = k => { const c = k.indexOf(','); return [(+k.slice(0, c) + 2.5) / 100, (+k.slice(c + 1) + 2.5) / 100]; };
+function raiz(k) {
+  let r = k;
+  while (V.padre.get(r) !== r) r = V.padre.get(r);
+  while (k !== r) { const p = V.padre.get(k); V.padre.set(k, r); k = p; }
+  return r;
+}
+function anadirCelda(k, esPared) {  // -> the cells to draw now ("x,y")
+  const set = esPared ? V.pared : V.suelo;
+  if (set.has(k)) return [];
   set.add(k);
-  const b = bloque(k);
-  V.bloques.set(b, (V.bloques.get(b) || 0) + 1);
-  return true;
+  if (V.padre.has(k)) return esPared && V.vistas.has(k) ? [k] : [];   // seen as floor before: now drawn as a wall
+  V.padre.set(k, k); V.tam.set(k, 1); V.miembros.set(k, [k]);
+  const c = k.indexOf(','), x = +k.slice(0, c), y = +k.slice(c + 1), nuevas = [];
+  for (let dx = -10; dx <= 10; dx += 5) for (let dy = -10; dy <= 10; dy += 5) {
+    const n = (x + dx) + ',' + (y + dy);
+    if (!V.padre.has(n)) continue;
+    let a = raiz(n), b = raiz(k);
+    if (a === b) continue;
+    if (V.tam.get(a) < V.tam.get(b)) [a, b] = [b, a];          // the smaller group joins the bigger
+    const ta = V.tam.get(a), tb = V.tam.get(b), t = ta + tb;
+    V.padre.set(b, a); V.tam.set(a, t); V.tam.delete(b);
+    if (t >= GRUPO_MIN) {                                     // big now: the cells of the side that was small are drawn
+      for (const [r, tr] of [[a, ta], [b, tb]]) if (tr < GRUPO_MIN) nuevas.push(...V.miembros.get(r));
+      V.miembros.delete(a);
+    } else V.miembros.get(a).push(...V.miembros.get(b));
+    V.miembros.delete(b);
+  }
+  nuevas.forEach(n => V.vistas.add(n));
+  return nuevas;
 }
 function textoSenal() {
   const ahora = performance.now();
@@ -340,10 +367,7 @@ function textoSenal() {
 function encuadrar(W, H) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const mete = (x, y) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); };
-  for (const [b, n] of V.bloques) if (n >= BLOQUE_MIN) {
-    const c = b.indexOf(','), x = +b.slice(0, c), y = +b.slice(c + 1);
-    for (const [u, v] of [[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]]) mete(...G(u, v));
-  }
+  for (const k of V.vistas) mete(...G(...centro(k)));
   V.camino.forEach(([x, y]) => mete(...G(x, y)));
   if (V.pose) mete(...G(V.pose.x, V.pose.y));
   if (x0 === Infinity) x0 = x1 = y0 = y1 = 0;
@@ -359,18 +383,13 @@ function pintarVista(nuevas = []) {
   let todo = false;
   if (f !== V.lienzo || f.width !== W || f.height !== H) { V.lienzo = f; f.width = b.width = W; f.height = b.height = H; todo = true; }
   const fuera = (x, y) => { const [u, v] = G(x, y); return !V.caja || u < V.caja.x0 || u > V.caja.x1 || v < V.caja.y0 || v > V.caja.y1; };
-  const cuenta = ([x, y]) => fuera((x + 2.5) / 100, (y + 2.5) / 100) && V.bloques.get(bloque(x + ',' + y)) >= BLOQUE_MIN;
-  if (!V.caja || (V.pose && fuera(V.pose.x, V.pose.y)) || nuevas.some(cuenta)) { encuadrar(W, H); todo = true; }
+  if (!V.caja || (V.pose && fuera(V.pose.x, V.pose.y)) || nuevas.some(k => fuera(...centro(k)))) { encuadrar(W, H); todo = true; }
   const {x0, y0, s} = V.caja, lado = Math.max(1, .05 * s);
   const P = (x, y) => { const [u, v] = G(x, y); return [(u - x0) * s, H - (v - y0) * s]; };
   const css = getComputedStyle(f.parentNode), color = n => css.getPropertyValue(n).trim();
   const cf = f.getContext('2d'), pared = color('--v-pared'), suelo = color('--v-suelo');
-  const celda = (x, y, esPared) => { const [px, py] = P((x + 2.5) / 100, (y + 2.5) / 100); cf.fillStyle = esPared ? pared : suelo; cf.fillRect(px - lado / 2, py - lado / 2, lado, lado); };
-  if (todo) {
-    cf.clearRect(0, 0, W, H);
-    for (const k of V.suelo) if (!V.pared.has(k)) { const c = k.indexOf(','); celda(+k.slice(0, c), +k.slice(c + 1), false); }
-    for (const k of V.pared) { const c = k.indexOf(','); celda(+k.slice(0, c), +k.slice(c + 1), true); }
-  } else nuevas.forEach(([x, y, esPared]) => celda(x, y, esPared));
+  const celda = k => { const [px, py] = P(...centro(k)); cf.fillStyle = V.pared.has(k) ? pared : suelo; cf.fillRect(px - lado / 2, py - lado / 2, lado, lado); };
+  if (todo) { cf.clearRect(0, 0, W, H); V.vistas.forEach(celda); } else nuevas.forEach(celda);
   const cb = b.getContext('2d'), verde = color('--green');
   cb.clearRect(0, 0, W, H);
   if (V.camino.length > 1) {
@@ -380,7 +399,11 @@ function pintarVista(nuevas = []) {
   if (V.barrido) {
     const l = Math.max(2.5 * dpr, lado);
     cb.fillStyle = verde; cb.shadowColor = verde; cb.shadowBlur = 6 * dpr;
-    for (const [x, y] of V.barrido.pared) { const [px, py] = P((x + 2.5) / 100, (y + 2.5) / 100); cb.fillRect(px - l / 2, py - l / 2, l, l); }
+    for (const [x, y] of V.barrido.pared) {
+      const k = x + ',' + y;
+      if (!V.vistas.has(k)) continue;
+      const [px, py] = P(...centro(k)); cb.fillRect(px - l / 2, py - l / 2, l, l);
+    }
     cb.shadowBlur = 0;
   }
   if (V.pose) {
@@ -395,16 +418,16 @@ function pintarVista(nuevas = []) {
 Robot.on('vista_todo', m => {
   vistaNueva(V.nombre);
   ponerGiro(m.giro || 0);
-  m.pared.forEach(([x, y]) => anadirCelda(V.pared, x + ',' + y));
-  m.suelo.forEach(([x, y]) => anadirCelda(V.suelo, x + ',' + y));
+  m.pared.forEach(([x, y]) => anadirCelda(x + ',' + y, true));
+  m.suelo.forEach(([x, y]) => anadirCelda(x + ',' + y, false));
   V.camino = m.camino.slice();
   V.lienzo = null; pintarVista();
 });
 Robot.on('vista', m => {
   ponerGiro(m.giro || 0);
   const nuevas = [];
-  for (const [x, y] of m.suelo) { const k = x + ',' + y; if (anadirCelda(V.suelo, k) && !V.pared.has(k)) nuevas.push([x, y, false]); }
-  for (const [x, y] of m.pared) if (anadirCelda(V.pared, x + ',' + y)) nuevas.push([x, y, true]);
+  for (const [x, y] of m.suelo) nuevas.push(...anadirCelda(x + ',' + y, false));
+  for (const [x, y] of m.pared) nuevas.push(...anadirCelda(x + ',' + y, true));
   if (m.pose) {
     const c = V.camino[V.camino.length - 1];
     if (!c || Math.hypot(m.pose.x - c[0], m.pose.y - c[1]) >= .2) V.camino.push([m.pose.x, m.pose.y]);
