@@ -42,7 +42,7 @@ const ic = (n, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24">${ICON[n]}
 const R = {estado: null, mapas: [], conectado: false, simulado: false};
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('iqs-prefs') || '{}'); } catch (e) { return {}; } })();
 const S = {
-  view: 'home', sel: null, setTab: 'perfil', modal: null, tech: false, pin: null, nuevoLugar: null,
+  view: 'home', sel: null, setTab: 'perfil', modal: null, tech: false, pin: null, nuevoLugar: null, escala: {},
   lang: prefs.lang || 'es', big: !!prefs.big, sound: prefs.sound !== false, user: prefs.user || 'Jorge', speed: prefs.speed || 'normal',
   theme: (() => { try { return localStorage.getItem('iqs-tema') || 'dark'; } catch (e) { return 'dark'; } })(),
   mapping: null,          // {paso: 'preparar' | 'curso' | 'listo', nombre, mapa}
@@ -97,10 +97,14 @@ function mapaSVG(m, {sel = null, clickable = false, ruta = null, toque = false, 
   const P = (x, y) => [(x - ox) / res, H - (y - oy) / res];
   let [x0, y0, x1, y1] = m.encuadre ? [m.encuadre[0], m.encuadre[1], m.encuadre[0] + m.encuadre[2], m.encuadre[1] + m.encuadre[3]] : [0, 0, W, H];
   for (const p of m.lugares) { const [px, py] = P(p.x, p.y), d = 1 / res; [x0, y0, x1, y1] = [Math.min(x0, px - d), Math.min(y0, py - d), Math.max(x1, px + d), Math.max(y1, py + d)]; }
-  const k = Math.max(x1 - x0, y1 - y0) / 1000;    // the server's frame (the building, stray specks left out), grown to hold every place
+  const k = S.escala[S.view] ? 0.7 / S.escala[S.view] : Math.max(x1 - x0, y1 - y0) / 1000;    // names about 13 px on any screen, phone or iPad (render measures the plan's scale)
+  const nombre = (txt, px, y) => {          // a name by a side of the plan is written inwards, not cut by the edge
+    const mitad = txt.length * 5 * k;      // about half its width (a letter is ~10 marker units)
+    return `<text y="${y}"${px - x0 < mitad ? ' x="-12" style="text-anchor:start"' : x1 - px < mitad ? ' x="12" style="text-anchor:end"' : ''}>${esc(txt)}</text>`;
+  };
   const pins = m.lugares.map((p, i) => {
     const [px, py] = P(p.x, p.y);
-    return `<g class="pin ${p.nombre === sel ? 'sel' : ''}" ${clickable ? `onclick="pickPlace(${i})"` : ''} transform="translate(${px} ${py}) scale(${k})"><circle r="11"/><text y="-20">${esc(p.nombre)}</text></g>`;
+    return `<g class="pin ${p.nombre === sel ? 'sel' : ''}" ${clickable ? `onclick="pickPlace(${i})"` : ''} transform="translate(${px} ${py}) scale(${k})"><circle r="11"/>${nombre(p.nombre, px, -20)}</g>`;
   }).join('');
   let rob = '';
   const pose = E().pose;
@@ -114,7 +118,7 @@ function mapaSVG(m, {sel = null, clickable = false, ruta = null, toque = false, 
     lin = `<polyline class="route" style="stroke-width:${6 * k}" points="${pts}"/><polyline class="flow" style="stroke-width:${2.5 * k};stroke-dasharray:${2 * k} ${16 * k}" points="${pts}"/>`;
   }
   let yo = '';
-  if (tu) { const [px, py] = P(tu.x, tu.y); yo = `<g class="pin sel tu" transform="translate(${px} ${py}) scale(${k})"><circle r="13"/><text y="-22">${esc(tu.texto || 'Tú')}</text></g>`; }
+  if (tu) { const [px, py] = P(tu.x, tu.y); yo = `<g class="pin sel tu" transform="translate(${px} ${py}) scale(${k})"><circle r="13"/>${nombre(tu.texto || 'Tú', px, -22)}</g>`; }
   return `<svg class="map" viewBox="${x0} ${y0} ${x1 - x0} ${y1 - y0}" preserveAspectRatio="xMidYMid meet" ${toque ? 'onclick="tocarPlano(evt)"' : ''}><clipPath id="marco"><rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/></clipPath><image class="plano" clip-path="url(#marco)" href="/mapas/${encodeURIComponent(m.nombre)}.png" x="0" y="0" width="${W}" height="${H}"/>${lin}${pins}${rob}${yo}</svg>`;
 }
 function lugarCercano(m, pose, maxM = 3) {
@@ -230,7 +234,7 @@ async function switchMap(nombre) {
 }
 async function startTrip() {
   if (!S.sel) return;
-  S.maxMetros = 0; S.vioPerdida = false;
+  S.maxMetros = 0; S.queda = null; S.vioPerdida = false;
   const r = await ord('ir_a', {lugar: S.sel});
   if (r.ok) { S.view = 'travel'; render(); }
 }
@@ -250,12 +254,13 @@ function viewTravel() {
     card = `<div class="trip"><h2 style="font-size:26px">${v.tipo === 'llamada' ? 'No he podido llegar hasta quien me llamó' : `No he podido llegar a ${esc(v.lugar)}`}</h2><p class="mute">Puede que el camino esté bloqueado.</p>
       <div class="row"><button class="btn pri" onclick="ord('seguir')">Intentarlo otra vez</button><button class="btn danger" onclick="acabarViaje('goto')">Cancelar</button></div></div>`;
   } else {
-    if (v.metros_restantes != null) S.maxMetros = Math.max(S.maxMetros, v.metros_restantes);
-    const pct = S.maxMetros && v.metros_restantes != null ? Math.min(100, 100 * (1 - v.metros_restantes / S.maxMetros)) : 0;
+    if (v.metros_restantes != null) { S.maxMetros = Math.max(S.maxMetros, v.metros_restantes); S.queda = v.metros_restantes; }
+    const queda = v.metros_restantes != null ? v.metros_restantes : v.estado === 'pausado' ? S.queda : null;   // paused, Nav2 says nothing: what was left
+    const pct = S.maxMetros && queda != null ? Math.min(100, 100 * (1 - queda / S.maxMetros)) : 0;
     const [cls, msg] = v.estado === 'esperando' ? ['warn', 'Hay algo delante. Espero a que se aparte…'] : v.estado === 'pausado' ? ['paused', 'En pausa. Pulsa Reanudar para seguir.'] : ['ok', 'En camino. Todo bien.'];
     card = `<div class="trip">
       <span class="lbl">${v.tipo === 'llamada' ? 'Voy a buscar a alguien' : 'Yendo a'}</span><h2 style="font-size:30px;margin:0">${esc(v.lugar)}</h2>
-      <p style="font-size:18px;font-weight:600">${v.metros_restantes != null ? `Quedan ${Math.round(v.metros_restantes)} m · unos ${fmtTime(v.segundos_restantes)}` : '&nbsp;'}</p>
+      <p style="font-size:18px;font-weight:600">${queda != null ? `Quedan ${Math.round(queda)} m${v.metros_restantes != null ? ` · unos ${fmtTime(v.segundos_restantes)}` : ''}` : '&nbsp;'}</p>
       <div class="bar"><i style="width:${pct}%"></i></div>
       <div class="status ${cls}"><span class="d"></span><span>${msg}</span></div>
       <div class="row"><button class="btn" style="flex:1" onclick="ord('${v.estado === 'pausado' ? 'seguir' : 'pausar'}')">${v.estado === 'pausado' ? 'Reanudar' : 'Pausar'}</button>
@@ -588,8 +593,8 @@ function viewSettings() {
   if (S.setTab === 'pantalla') c = `<h2>Pantalla y sonido</h2><p class="mute" style="margin-bottom:22px">Para que se lea y se oiga bien desde la silla.</p>
     <div class="field"><label>Aspecto</label><div class="seg">${[['dark', 'Oscuro'], ['light', 'Claro'], ['auto', 'Automático']].map(([k, n]) => `<button class="${S.theme === k ? 'on' : ''}" onclick="setTheme('${k}')">${n}</button>`).join('')}</div>
       <div class="help">Automático sigue al iPad: claro de día y oscuro de noche, si lo tienes así configurado.</div></div>
-    <div class="toggle">Letra más grande<button class="sw ${S.big ? 'on' : ''}" onclick="S.big=!S.big;guardarPrefs();render()"></button></div>
-    <div class="toggle">Avisar con un sonido al llegar<button class="sw ${S.sound ? 'on' : ''}" onclick="S.sound=!S.sound;guardarPrefs();render()"></button></div>`;
+    <button class="toggle" role="switch" aria-checked="${S.big}" onclick="S.big=!S.big;guardarPrefs();render()">Letra más grande<span class="sw ${S.big ? 'on' : ''}"></span></button>
+    <button class="toggle" role="switch" aria-checked="${S.sound}" onclick="S.sound=!S.sound;guardarPrefs();render()">Avisar con un sonido al llegar<span class="sw ${S.sound ? 'on' : ''}"></span></button>`;
   if (S.setTab === 'tecnico') {
     if (!S.tech) c = `<h2>Modo técnico</h2><p class="mute" style="margin-bottom:22px;font-size:17px">Para el equipo: mapear, borrar mapas y ver el estado de la silla.</p>
       <button class="btn pri huge" onclick="entrarTecnico()">${ic('lock')} Entrar con PIN</button>`;
@@ -690,6 +695,8 @@ function render() {
   const vk = v + (v === 'map' ? (E().modo || '') + (S.mapping ? S.mapping.paso : '') : '');
   if (vk !== lastView) { lastView = vk; el.classList.add('enter'); clearTimeout(enterT); enterT = setTimeout(() => el.classList.remove('enter'), 650); }
   renderLayer();
+  const svg = el.querySelector('svg.map'), a = svg && svg.getScreenCTM() && svg.getScreenCTM().a;   // the plan's pixels per map pixel, as drawn
+  if (a && !(Math.abs(a / S.escala[v] - 1) <= 0.05)) { S.escala[v] = a; render(); }   // first time on this screen, or it changed (rotated)
 }
 function renderLayer() {
   let h = '';
