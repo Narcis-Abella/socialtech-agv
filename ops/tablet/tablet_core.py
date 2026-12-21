@@ -123,7 +123,10 @@ class Tablet:
 
     def _poner_silla(self, ocupada, aparato=None, a=None):
         self._silla = {"ocupada": ocupada, "aparato": aparato, "a": a}
-        (self.raiz / ".silla").write_text(json.dumps(self._silla) + "\n")
+        try:
+            (self.raiz / ".silla").write_text(json.dumps(self._silla) + "\n")
+        except OSError:
+            pass          # kept in memory: this runs inside tick(), and the heartbeat watchdog must not die over a file (only a restart would forget it)
 
     def _no_disponible(self, b):
         m = self.modos.estado

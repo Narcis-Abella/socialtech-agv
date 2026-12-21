@@ -653,3 +653,18 @@ def test_estimar_no_bloquea(tmp_path, monkeypatch):
         return r
     assert run(todo())["ok"]
     assert len(ticks) >= 10
+
+
+def test_sin_poder_guardar_la_silla_el_vigilante_sigue(tmp_path):
+    """<maps>/.silla cannot be written (disk full, permissions): the state stays in memory, and tick() (the heartbeat watchdog) and the order go on."""
+    t, enlace, _, _ = setup(tmp_path)
+    (tmp_path / ".silla").mkdir()                           # writing it fails
+    assert orden(t, "ir_a", lugar="Laboratorio")["ok"]
+    assert silla(t)["estado"] == "transportando"
+    orden(t, "cancelar")
+    t._empezar_viaje("un punto del plano", 3.0, 4.0, 1.5, "llamada", "A")
+    en_camino(enlace)
+    run(t.tick())
+    llegar(enlace)
+    run(t.tick())
+    assert silla(t)["estado"] == "ocupada"
