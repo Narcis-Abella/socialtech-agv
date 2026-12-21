@@ -18,25 +18,41 @@ screen on, but browsers only grant it to https pages or localhost, and the board
 
 | File | What |
 |---|---|
-| `tablet_host.py` | HTTP (the page in `web/`, each map's plan as `/mapas/<map>.png`) and the WebSocket `/ws`; at start, navigation on the last map used (`~/maps/.ultimo`) |
+| `tablet_host.py` | HTTP (the page in `web/`, also at `/llamar`; each map's plan as `/mapas/<map>.png`) and the WebSocket `/ws`; at start, navigation on the last map used (`~/maps/.ultimo`) |
 | `tablet_core.py` | The decisions: which order is allowed now, what goes to the bridge, the heartbeat watchdog (1.5 s without one during a trip = stop), the state |
 | `modos.py` | The four modes: idle, recording (`record_bag.sh`), processing (`make_map.sh`), navigating (`PROD=1 NAV=1 BASE=1 TABLET=1 nav_live.sh`); one at a time, on a pseudo-terminal, stopped with Ctrl-C |
 | `enlace.py` | TCP link to `tablet_bridge` on 127.0.0.1:8765, one JSON object per line |
 | `mapas.py`, `lugares.py` | `~/maps/<map>/` as the tablet sees it, and its named places (`places.yaml`) |
 | `simulado.py` | The fake chair and the demo floor of `--simulado` |
-| `repeticion.py` | `--demo`: the trajectory of a real mapping run, the scans of the live view cast over its plan, and trips planned on that plan |
+| `repeticion.py` | `--demo`: the trajectory of a real mapping run and the scans of the live view cast over its plan |
+| `rutas.py` | Routes on a map's plan (A* at 10 cm, walls grown by the chair's radius): the fake chair's trips, and how far the chair is from whoever calls it |
 | `vista.py` | What is kept of the live view while recording: every cell seen and the path, for tablets that connect late |
 | `web/` | The tablet's page |
+
+## Calling the chair from another device
+
+Any device on the board's Wi-Fi (a phone) can open `http://socialtech-nano.local:8080/llamar`: the active map's plan with the chair moving, what it is
+doing and a button. Tap where you are and «Llamar a la silla aquí» sends it there (to the nearest point it fits, 0.5 m at most), if it is free. No PIN.
+
+The server keeps the chair's shared state, `silla` in the state: `buscando` (a call under way), `transportando` (a trip asked from the chair's tablet),
+`ocupada` (arrived, until someone presses «Dejar la silla libre» on the chair's tablet, or «Ya no la necesito» on the device that called), `no_disponible`
+with its reason, or `libre`. A trip asked from the chair's tablet takes the chair at once (someone is sitting on it); `ocupada` is kept in `~/maps/.silla`
+across restarts. The times: the route on the plan (`rutas.py`, not Nav2's: it knows the walls, not the people) over the chair's average speed measured
+under way (0.4 m/s until 10 s are measured), plus what is left of a transport under way. The call page beats the heartbeat only during its own call, when
+it shows PARAR: a phone left open in a pocket does not keep the chair going.
 
 ## Protocol
 
 Tablet to server, `{"orden": …, "id": optional, …}`: `ir_a {lugar}`, `pausar`, `seguir`, `cancelar`, `parar`, `soltar_parada`, `latido` (every 0.5 s),
 `empezar_mapeado {nombre, pin}`, `terminar_mapeado`, `descartar_mapeado`, `guardar_lugar {nombre}` (the chair's pose now), `borrar_lugar {nombre}`,
-`usar_mapa {mapa}`, `borrar_mapa {mapa, pin}`, and with `--simulado` only `sim {que: obstaculo | perdida | bateria | sin_vista}`.
+`usar_mapa {mapa}`, `borrar_mapa {mapa, pin}`, the call page's `estimar {x, y}` (the answer adds `segundos` or the `motivo` there is none),
+`llamar {x, y, aparato}` and `cancelar_llamada {aparato}` (`aparato`: the device's own id), the chair tablet's `dejar_libre`, and with `--simulado` only
+`sim {que: obstaculo | perdida | bateria | sin_vista}`.
 
 Server to tablet: `{"tipo": "respuesta", "id", "ok", "error"}` for each order with an id (the error is the sentence the tablet shows), `{"tipo": "mapas",
 "mapas": [{nombre, fecha, ancho, alto, resolucion, origen, lugares}]}` on connect and when maps or places change, and `{"tipo": "estado", modo, mapa, ros,
-ubicacion (ok | ubicandose | perdida | desconocida), motivo, pose, viaje, bateria, parada, grabacion, procesado, error}` twice a second and on every change.
+ubicacion (ok | ubicandose | perdida | desconocida), motivo, pose, viaje, bateria, parada, grabacion, procesado, error, silla}` twice a second and on every
+change; `viaje` has `tipo` (llamada | transporte) and `origen` (the saved place it started near), `silla` is `{estado, motivo, de, a, aparato, queda_s}`.
 
 Server to bridge: `{"orden": "ir_a", x, y, yaw}`, `cancelar`, `parar`, `soltar_parada`, `latido` (every 0.5 s). Bridge to server, about five times a second:
 `{ubicacion, motivo, pose, viaje, bateria, parada}`.
