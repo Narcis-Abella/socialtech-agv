@@ -22,7 +22,7 @@ screen on, but browsers only grant it to https pages or localhost, and the board
 | `tablet_core.py` | The decisions: which order is allowed now, what goes to the bridge, the heartbeat watchdog (1.5 s without one during a trip = stop), the state |
 | `modos.py` | The four modes: idle, recording (`record_bag.sh`), processing (`make_map.sh`), navigating (`PROD=1 NAV=1 BASE=1 TABLET=1 nav_live.sh`); one at a time, on a pseudo-terminal, stopped with Ctrl-C |
 | `enlace.py` | TCP link to `tablet_bridge` on 127.0.0.1:8765, one JSON object per line |
-| `mapas.py`, `lugares.py` | `~/maps/<map>/` as the tablet sees it, and its named places (`places.yaml`). The plan is drawn without stray specks (the live view's rule: wall groups under 5 m) and framed to the building; Nav2 and `rutas.py` still read `map.pgm` as it is |
+| `mapas.py`, `lugares.py` | `~/maps/<map>/` as the tablet sees it, and its named places (`places.yaml`). The plan is drawn like a plan: without stray specks (the live view's rule: wall groups under 5 m), the scan's dots joined into solid walls (gaps under 10 cm), the floor tinted and the unknown left out, framed to the building; Nav2 and `rutas.py` still read `map.pgm` as it is |
 | `simulado.py` | The fake chair and the demo floor of `--simulado` |
 | `repeticion.py` | `--demo`: the trajectory of a real mapping run and the scans of the live view cast over its plan |
 | `rutas.py` | Routes on a map's plan (A* at 10 cm, walls grown by half the chair's width, 0.29 m, as Nav2's footprint: it goes through doors forwards): the fake chair's trips, and how far the chair is from whoever calls it |

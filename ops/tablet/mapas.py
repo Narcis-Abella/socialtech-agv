@@ -58,7 +58,8 @@ def _chunk(kind, data):
 # map_server's trinary reading of make_map.sh's PGM (occupied_thresh 0.65, free_thresh 0.196, grid2d.write_map): a pixel p is a wall when
 # (255 - p) / 255 >= 0.65 (p <= 89), free when it is <= 0.196 (p >= 206), unknown otherwise (205). The tablet draws the plan over its glass, so the
 # PNG is grey + alpha: walls solid black, free space clear, unknown a faint grey. The page inverts it on the dark theme.
-_GA = bytes([0, 255]) * 90 + bytes([128, 50]) * (206 - 90) + bytes([255, 0]) * (256 - 206)
+_GA = bytes([0, 170]) * 90 + bytes([0, 0]) * (206 - 90) + bytes([0, 40]) * (256 - 206)     # like a plan: walls a soft solid tone (the route and places stand out), the floor a faint tint, the unknown left out
+_BIT = bytes(b"1"[0] if p < 90 else b"0"[0] for p in range(256))
 
 
 GRUPO_MIN_M = 5.0      # metres of wall in a group: the live view's rule for stray cells (web/tablet.js, GRUPO_MIN: 100 cells of 5 cm)
@@ -101,17 +102,41 @@ def limpiar(w, h, data, res):
     return bytes(out), [x0, y0, x1 - x0, y1 - y0]
 
 
+def cerrar(w, h, data, res):
+    """The plan's walls as solid strokes: wall pixels under 10 cm apart joined (a closing, grown 5 cm then shrunk 5 cm), so a scan's dots read as a wall
+    and a doorway stays open. Rows as bit masks, a bit per pixel. Only the picture."""
+    r, lleno = max(1, round(0.05 / res)), (1 << w) - 1
+    filas = [int(bytes(data[j * w:(j + 1) * w]).translate(_BIT)[::-1], 2) for j in range(h)]
+
+    def crecer(fs):
+        fs = [(q | q << 1 | q >> 1) & lleno for q in fs]
+        return [fs[j] | (fs[j - 1] if j else 0) | (fs[j + 1] if j + 1 < h else 0) for j in range(h)]
+    for _ in range(r):
+        filas = crecer(filas)
+    for _ in range(r):
+        filas = [~q & lleno for q in crecer([~q & lleno for q in filas])]
+    out = bytearray(data)
+    for j, q in enumerate(filas):
+        q &= ~int(bytes(data[j * w:(j + 1) * w]).translate(_BIT)[::-1], 2)     # only what the closing added
+        while q:
+            i = (q & -q).bit_length() - 1
+            out[j * w + i] = 0
+            q &= q - 1
+    return bytes(out)
+
+
 _planos = {}       # map.pgm -> (mtime, png, frame): cleaning a plan takes a fraction of a second, once per map
 
 
 def plano(d):
-    """(PNG, frame) of the map in folder d, cleaned by limpiar."""
+    """(PNG, frame) of the map in folder d, cleaned by limpiar, its walls made solid by cerrar."""
     pgm = Path(d) / "map.pgm"
     t = pgm.stat().st_mtime_ns
     if _planos.get(str(pgm), (None,))[0] != t:
         w, h, data = leer_pgm(pgm.read_bytes())
-        limpio, caja = limpiar(w, h, data, leer_yaml(Path(d) / "map.yaml")["resolucion"])
-        _planos[str(pgm)] = (t, _png(w, h, limpio), caja)
+        res = leer_yaml(Path(d) / "map.yaml")["resolucion"]
+        limpio, caja = limpiar(w, h, data, res)
+        _planos[str(pgm)] = (t, _png(w, h, cerrar(w, h, limpio, res)), caja)
     return _planos[str(pgm)][1:]
 
 
