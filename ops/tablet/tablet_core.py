@@ -11,6 +11,7 @@ from the chair's tablet takes the chair at once (someone is sitting on it), a ca
 
 Map folders: a new map's folder name is made from what the person typed (accents dropped, spaces to _, nothing else but letters, digits, _ . -), because
 ops/record_bag.sh refuses any other bag name and the bag and the map share it. The tablet shows the _ as spaces."""
+import asyncio
 import json
 import math
 import re
@@ -20,6 +21,7 @@ from pathlib import Path
 
 import lugares
 import mapas
+import rutas
 
 MAX_NOMBRE_MAPA = 40
 SIN_LATIDO_S = 1.5
@@ -30,8 +32,11 @@ CERCA_M = 3.0            # "from X": the saved place nearest the start, this clo
 EN_MARCHA = ("en_camino", "esperando")
 ERROR_SIN_TABLET = "Se perdió la conexión con la tablet: silla parada"
 ARGS = {"ir_a": ("lugar",), "empezar_mapeado": ("nombre", "pin"), "guardar_lugar": ("nombre",), "borrar_lugar": ("nombre",),
-        "usar_mapa": ("mapa",), "borrar_mapa": ("mapa", "pin"), "sim": ("que",), "comprobar_pin": ("pin",)}
-LIBRE = {"ocupada": False, "aparato": None, "a": None}
+        "usar_mapa": ("mapa",), "borrar_mapa": ("mapa", "pin"), "sim": ("que",), "comprobar_pin": ("pin",),
+        "estimar": ("x", "y"), "llamar": ("x", "y", "aparato"), "cancelar_llamada": ("aparato",)}
+SILLA_LIBRE = {"ocupada": False, "aparato": None, "a": None}
+NO_LLEGA = "Ahí no puede llegar"
+NO_ES_TUYA = "Esta llamada no es tuya"
 
 
 class Rechazo(Exception):
@@ -64,10 +69,11 @@ class Tablet:
         self._t_viaje = None            # when the trip was ordered, until the bridge first reports one
         self._ultimo_mapa = (self.raiz / ".ultimo").read_text().strip() if (self.raiz / ".ultimo").exists() else None
         try:
-            self._silla = {**LIBRE, **json.loads((self.raiz / ".silla").read_text())}
+            self._silla = {**SILLA_LIBRE, **json.loads((self.raiz / ".silla").read_text())}
         except (OSError, ValueError):
-            self._silla = dict(LIBRE)
+            self._silla = dict(SILLA_LIBRE)
         self._metros = self._segundos = 0.0     # driven under way, to measure the average speed
+        self._plano = (None, None)              # ((map, map.pgm's mtime), its rutas.Rutas), for estimar and llamar
         self._pose_ant = None
 
     # ------------------------------------------------------------------ state
@@ -188,13 +194,13 @@ class Tablet:
             f = getattr(self, f"_o_{nombre}", None) if isinstance(nombre, str) else None
             if f is None:
                 raise Rechazo(f"Orden desconocida: {nombre}")
-            await f(msg)
+            extra = await f(msg) or {}
             ok, error = True, None
         except Rechazo as e:
-            ok, error = False, str(e)
+            ok, error, extra = False, str(e), {}
         except ValueError as e:              # lugares / mapas refuse with the sentence the tablet shows
-            ok, error = False, str(e)
-        return {"tipo": "respuesta", "id": msg.get("id"), "ok": ok, "error": error}
+            ok, error, extra = False, str(e), {}
+        return {"tipo": "respuesta", "id": msg.get("id"), "ok": ok, "error": error, **extra}
 
     def _pin(self, msg):
         if str(msg.get("pin")) != self.pin:
@@ -270,6 +276,90 @@ class Tablet:
         if v and v["estado"] in (*EN_MARCHA, "pausado"):
             raise Rechazo("Termina o cancela el viaje primero")
         self._poner_silla(False)
+
+    # ------------------------------------------------------------------ calling the chair from another device (/llamar)
+    @staticmethod
+    def _punto(msg):
+        try:
+            p = float(msg["x"]), float(msg["y"])
+        except (TypeError, ValueError):
+            raise Rechazo("Ese punto no es válido") from None
+        if not all(map(math.isfinite, p)):
+            raise Rechazo("Ese punto no es válido")
+        return p
+
+    async def _rutas(self, mapa):
+        carpeta = mapas.carpeta(self.raiz, mapa)
+        clave = (mapa, (carpeta / "map.pgm").stat().st_mtime_ns)
+        if self._plano[0] != clave:
+            self._plano = (clave, await asyncio.to_thread(rutas.Rutas.de_carpeta, carpeta))     # seconds on a big map: off the loop, the heartbeat watchdog runs on
+        return self._plano[1]
+
+    async def _hasta(self, mapa, punto):
+        """(the rutas, the point moved to where the chair fits); refuses a point it cannot reach."""
+        r = await self._rutas(mapa)
+        p = r.punto_libre(punto)
+        if p is None:
+            raise Rechazo(NO_LLEGA)
+        return r, p
+
+    def _puede_llamar(self):
+        s = self.estado()["silla"]
+        if s["estado"] == "buscando":
+            raise Rechazo("Ya la ha llamado otra persona")
+        if s["estado"] in ("ocupada", "transportando"):
+            raise Rechazo("La silla está ocupada")
+        if s["estado"] == "no_disponible":
+            raise Rechazo(s["motivo"])
+        return s
+
+    async def _o_estimar(self, msg):
+        punto = self._punto(msg)
+        s = self.estado()["silla"]
+        motivo = {"buscando": "Va a buscar a alguien", "ocupada": "La silla está ocupada", "no_disponible": s["motivo"]}.get(s["estado"])
+        if motivo:
+            return {"segundos": None, "motivo": motivo}
+        mapa = self._mapa_activo()
+        r, p = await self._hasta(mapa, punto)
+        if s["estado"] == "libre":
+            pose = self._bridge()["pose"]
+            desde, antes = (pose["x"], pose["y"]), 0.0
+        else:                                         # carrying someone: first to its destination, then here
+            desde, antes = self._destino[:2], s["libre_en_s"]
+        metros = await asyncio.to_thread(r.metros, desde, p)
+        if metros is None:
+            raise Rechazo(NO_LLEGA)
+        return {"segundos": None if antes is None else antes + metros / self.velocidad(), "motivo": None}
+
+    async def _o_llamar(self, msg):
+        punto = self._punto(msg)
+        self._puede_llamar()
+        mapa = self._mapa_activo()
+        r, p = await self._hasta(mapa, punto)
+        pose = self._bridge()["pose"]
+        try:
+            ruta = [(pose["x"], pose["y"])] + await asyncio.to_thread(r.ruta, (pose["x"], pose["y"]), p)
+        except ValueError:
+            raise Rechazo(NO_LLEGA) from None
+        self._puede_llamar()                          # again, with no await from here to the goal: of two calls at once, the first one wins
+        (x0, y0), (x1, y1) = ruta[-2:]
+        yaw = math.atan2(y1 - y0, x1 - x0)           # arriving facing the way it came
+        cerca = self._cercano(mapa, *p)
+        self._empezar_viaje(f"cerca de {cerca}" if cerca else "un punto del plano", p[0], p[1], yaw, "llamada", str(msg["aparato"])[:64])
+
+    async def _o_cancelar_llamada(self, msg):
+        s, aparato = self.estado()["silla"], str(msg["aparato"])[:64]
+        if s["estado"] == "buscando":
+            if s["aparato"] != aparato:
+                raise Rechazo(NO_ES_TUYA)
+            self.enlace.enviar({"orden": "cancelar"})
+            self._lugar, self._pausado = None, False
+        elif s["estado"] == "ocupada" and s["aparato"]:          # "Ya no la necesito", once it has arrived
+            if s["aparato"] != aparato:
+                raise Rechazo(NO_ES_TUYA)
+            self._poner_silla(False)
+        else:
+            raise Rechazo("No hay ninguna llamada")
 
     async def _o_parar(self, msg):
         self.enlace.enviar({"orden": "parar"})

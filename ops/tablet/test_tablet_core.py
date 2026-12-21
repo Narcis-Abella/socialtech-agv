@@ -1,8 +1,12 @@
 """Checks of tablet_core.Tablet (the tablet server's decisions): no ROS, no board, no network. The bridge and the modes are small fakes; maps are real folders."""
 import asyncio
+import time
 
 import lugares
+import pytest
+import rutas
 import tablet_core
+import test_rutas
 
 KEYS = {"tipo", "modo", "mapa", "ros", "ubicacion", "motivo", "pose", "viaje", "bateria", "parada", "grabacion", "procesado", "error", "silla"}
 
@@ -502,3 +506,142 @@ def test_llamada_termina_al_cambiar_de_modo(tmp_path):
     modos.estado = {**modos.estado, "modo": "navegar", "mapa": "Planta_0"}
     enlace.state = {**enlace.state, "viaje": None}
     assert silla(t)["estado"] == "libre" and silla(t)["aparato"] is None
+
+
+# ------------------------------------------------------------------ calling the chair to a point (estimar, llamar, cancelar_llamada)
+def setup_sala(tmp_path):
+    """A 10 x 6 m room with a wall across it (gap at the top); the chair at (1, 2); a saved place "Ventana" at (8, 1)."""
+    meta, w, h, px = test_rutas.plano(muros=test_rutas.PARED_A_MEDIAS)
+    d = tmp_path / "Sala"
+    d.mkdir()
+    (d / "map.yaml").write_text("image: map.pgm\nresolution: 0.05\norigin: [0.0, 0.0, 0.0]\n")
+    (d / "map.pgm").write_bytes(f"P5\n{w} {h}\n255\n".encode() + px)
+    lugares.guardar(d, "Ventana", 8.0, 1.0, 0.0)
+    reloj, enlace, modos = Reloj(), Enlace(), Modos("Sala")
+    return tablet_core.Tablet(modos, enlace, tmp_path, "1234", reloj=reloj), enlace, modos, reloj, rutas.Rutas(meta, w, h, px)
+
+
+def ir_a_enviados(enlace):
+    return [m for m in enlace.sent if m["orden"] == "ir_a"]
+
+
+def test_estimar_libre(tmp_path):
+    t, _, _, _, r = setup_sala(tmp_path)
+    resp = orden(t, "estimar", x=8.0, y=2.0)
+    assert resp["ok"] and resp["motivo"] is None
+    assert resp["segundos"] == pytest.approx(r.metros((1.0, 2.0), (8.0, 2.0)) / 0.4)
+
+
+def test_estimar_transportando_suma_los_dos_tramos(tmp_path):
+    t, enlace, _, _, r = setup_sala(tmp_path)
+    orden(t, "ir_a", lugar="Ventana")
+    en_camino(enlace)                                       # 10 s left, says Nav2
+    assert orden(t, "estimar", x=2.0, y=5.0)["segundos"] == pytest.approx(10.0 + r.metros((8.0, 1.0), (2.0, 5.0)) / 0.4)
+
+
+def test_ocupada_no_se_puede_llamar_y_da_motivo(tmp_path):
+    t, enlace, _, _, _ = setup_sala(tmp_path)
+    orden(t, "ir_a", lugar="Ventana")
+    en_camino(enlace)
+    run(t.tick())
+    llegar(enlace)
+    assert orden(t, "estimar", x=2.0, y=5.0) == {"tipo": "respuesta", "id": 7, "ok": True, "error": None, "segundos": None, "motivo": "La silla está ocupada"}
+    assert orden(t, "llamar", x=2.0, y=5.0, aparato="A")["error"] == "La silla está ocupada"
+
+
+def test_llamar_manda_ir_a_y_queda_buscando(tmp_path):
+    t, enlace, _, _, r = setup_sala(tmp_path)
+    assert orden(t, "llamar", x=5.0, y=1.0, aparato="A")["ok"]          # on the wall: the chair goes to the nearest place it fits
+    (ir,) = ir_a_enviados(enlace)
+    assert (ir["x"], ir["y"]) == r.punto_libre((5.0, 1.0)) != (5.0, 1.0)
+    s = silla(t)
+    assert s["estado"] == "buscando" and s["aparato"] == "A" and s["a"] == "un punto del plano"
+    assert t.estado()["viaje"]["tipo"] == "llamada"
+
+
+def test_llamar_a_una_pared(tmp_path):
+    t, enlace, _, _, _ = setup_sala(tmp_path)
+    assert orden(t, "llamar", x=5.0, y=-3.0, aparato="A")["error"] == "Ahí no puede llegar"     # off the plan
+    assert orden(t, "estimar", x=5.0, y=-3.0)["error"] == "Ahí no puede llegar"
+    assert orden(t, "estimar", x="cerca", y=1.0)["error"] == "Ese punto no es válido"
+    assert ir_a_enviados(enlace) == [] and silla(t)["estado"] == "libre"
+
+
+def test_dos_llamadas_a_la_vez(tmp_path):
+    t, enlace, _, _, _ = setup_sala(tmp_path)
+
+    async def dos():
+        return await asyncio.gather(t.manejar({"orden": "llamar", "x": 8.0, "y": 2.0, "aparato": "A", "id": 1}),
+                                    t.manejar({"orden": "llamar", "x": 2.0, "y": 5.0, "aparato": "B", "id": 2}))
+    a, b = run(dos())
+    assert [a["ok"], b["ok"]].count(True) == 1
+    assert (b if a["ok"] else a)["error"] == "Ya la ha llamado otra persona"
+    assert len(ir_a_enviados(enlace)) == 1
+
+
+def test_llamada_que_llega_ocupa_y_ya_no_la_necesito(tmp_path):
+    t, enlace, _, _, _ = setup_sala(tmp_path)
+    orden(t, "llamar", x=8.0, y=2.0, aparato="A")
+    assert t.estado()["viaje"]["lugar"] == "cerca de Ventana"
+    en_camino(enlace)
+    run(t.tick())
+    llegar(enlace)
+    assert silla(t)["estado"] == "ocupada" and silla(t)["aparato"] == "A"
+    assert orden(t, "cancelar_llamada", aparato="B")["error"] == "Esta llamada no es tuya"
+    assert orden(t, "cancelar_llamada", aparato="A")["ok"] and silla(t)["estado"] == "libre"
+
+
+def test_cancelar_llamada_ajena_se_rechaza(tmp_path):
+    t, enlace, _, _, _ = setup_sala(tmp_path)
+    assert orden(t, "cancelar_llamada", aparato="A")["error"] == "No hay ninguna llamada"
+    orden(t, "llamar", x=8.0, y=2.0, aparato="A")
+    en_camino(enlace)
+    assert orden(t, "cancelar_llamada", aparato="B")["error"] == "Esta llamada no es tuya"
+    assert {"orden": "cancelar"} not in enlace.sent
+    assert orden(t, "cancelar_llamada", aparato="A")["ok"]
+    assert enlace.sent[-1] == {"orden": "cancelar"}
+    enlace.state = {**enlace.state, "viaje": None}
+    assert silla(t)["estado"] == "libre"
+
+
+def test_llamada_fallida_deja_libre(tmp_path):
+    t, enlace, _, _, _ = setup_sala(tmp_path)
+    assert orden(t, "llamar", x=8.0, y=2.0, aparato="A")["ok"]
+    en_camino(enlace)
+    run(t.tick())
+    llegar(enlace, "fallido")
+    assert silla(t)["estado"] == "libre"
+
+
+def test_latido_para_tambien_una_llamada(tmp_path):
+    t, enlace, _, reloj, _ = setup_sala(tmp_path)
+    orden(t, "llamar", x=8.0, y=2.0, aparato="A")
+    en_camino(enlace)
+    reloj.t = 1.6
+    run(t.tick())
+    assert {"orden": "parar"} in enlace.sent
+
+
+def test_estimar_no_bloquea(tmp_path, monkeypatch):
+    """The routes of a big map take a while the first time: the heartbeat watchdog (tick every 0.1 s) must not wait for them."""
+    t, *_ = setup_sala(tmp_path)
+    de_carpeta = rutas.Rutas.de_carpeta
+
+    def lento(carpeta):
+        time.sleep(0.3)
+        return de_carpeta(carpeta)
+    monkeypatch.setattr(rutas.Rutas, "de_carpeta", staticmethod(lento))
+    ticks = []
+
+    async def contar():
+        while True:
+            ticks.append(1)
+            await asyncio.sleep(0.01)
+
+    async def todo():
+        c = asyncio.ensure_future(contar())
+        r = await t.manejar({"orden": "estimar", "x": 8.0, "y": 2.0, "id": 1})
+        c.cancel()
+        return r
+    assert run(todo())["ok"]
+    assert len(ticks) >= 10
