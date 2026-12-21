@@ -30,6 +30,8 @@ def test_the_obstacle_band_is_the_same_for_the_scan_the_costmap_and_the_map():
     assert float(find("tools/slam_bench/make_map.sh", r'"\$\{CEIL:=([\d.]+)\}"')) == hi, "make_map.sh CEIL default vs the top of the band"
     gc = yaml.safe_load(text("src/navigation/socialtech_nav/config/nav2_params.yaml"))["global_costmap"]["global_costmap"]["ros__parameters"]["obstacle_layer"]
     assert (gc["min_obstacle_height"], gc["max_obstacle_height"]) == (lo, hi), "the global costmap's marking cut vs the band"
+    vista = ast.literal_eval(find("src/interface/socialtech_tablet/scripts/vista_core.py", r"^PARED_Z = (\([^)]*\))", flags=re.M))
+    assert vista == (lo, hi), "vista_core.PARED_Z (the walls of the tablet's live view while mapping) vs the band"
 
 
 def test_the_lidar_offset_is_fast_lios_extrinsic_everywhere_it_is_copied():

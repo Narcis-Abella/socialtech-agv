@@ -33,7 +33,7 @@ die()  { printf '\e[1;31mxx\e[0m  %s\n' "$*" >&2; exit 1; }
 source "$CONF"
 # Defaults, so an older robot.conf missing newer keys still works (set -u would abort cryptically).
 : "${LIVOX_IFACE=}" "${LIVOX_HOST_IP=192.168.1.50}" "${HOTSPOT_SSID=}" "${JOYSTICK_SERIAL=}"
-: "${JETSON_CLOCKS=0}" "${TAILSCALE=0}" "${NVME_HEARTBEAT=1}"
+: "${JETSON_CLOCKS=0}" "${TAILSCALE=0}" "${NVME_HEARTBEAT=1}" "${TABLET=0}" "${TABLET_PIN=1234}"
 [[ -n ${ROBOT_HOSTNAME:-} ]] || die "ROBOT_HOSTNAME missing in $CONF"
 
 # Validate config: values end up in hostnames, udev rules and nmcli calls.
@@ -41,6 +41,7 @@ source "$CONF"
 [[ -z $LIVOX_IFACE || $LIVOX_HOST_IP =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || die "bad LIVOX_HOST_IP: $LIVOX_HOST_IP"
 [[ $JOYSTICK_SERIAL =~ ^[A-Za-z0-9_-]*$ ]] || die "bad JOYSTICK_SERIAL: $JOYSTICK_SERIAL"
 [[ ${#HOTSPOT_SSID} -le 32 ]] || die "HOTSPOT_SSID longer than 32 chars"
+[[ $TABLET_PIN =~ ^[0-9]{4}$ ]] || die "bad TABLET_PIN (4 digits): $TABLET_PIN"
 
 # ── helpers ────────────────────────────────────────────────────────────────
 
@@ -161,6 +162,43 @@ step_ops_venv() {
          && runuser -u "$TARGET_USER" -- "$OPS_VENV/bin/pip" install -q "rosbags==$ROSBAGS_VERSION"; }; then
     warn "venv-ops not ready (pip needs internet): re-run when online, or as $TARGET_USER: python3 -m venv --system-site-packages $OPS_VENV && $OPS_VENV/bin/pip install rosbags==$ROSBAGS_VERSION"
   fi
+}
+
+# The tablet's server (ops/tablet/tablet_host.py): serves the tablet's page on port 8080 of the robot's Wi-Fi and switches the stack's modes with the ops/
+# scripts (record_bag.sh, make_map.sh, nav_live.sh), so it runs on the host as TARGET_USER, in venv-ops with the websockets it needs.
+WEBSOCKETS_VERSION=15.0.1
+tablet_venv_ok() { runuser -u "$TARGET_USER" -- "$OPS_VENV/bin/python3" -c "import websockets; assert websockets.__version__ == '$WEBSOCKETS_VERSION'" 2>/dev/null; }
+step_tablet() {
+  local repo
+  repo=$(dirname "$HERE")
+  if [[ $TABLET != 1 ]]; then
+    systemctl disable --now --quiet socialtech-tablet.service 2>/dev/null || true
+    return 0
+  fi
+  if ! tablet_venv_ok; then
+    log "installing websockets $WEBSOCKETS_VERSION in $OPS_VENV (tablet server)"
+    runuser -u "$TARGET_USER" -- "$OPS_VENV/bin/pip" install -q "websockets==$WEBSOCKETS_VERSION" \
+      || { warn "websockets not installed (pip needs internet): re-run when online"; return 0; }
+  fi
+  if put /etc/systemd/system/socialtech-tablet.service <<EOF
+[Unit]
+Description=SocialTech tablet server (ops/tablet/tablet_host.py): the tablet's page on port 8080 and the robot's modes
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+User=$TARGET_USER
+WorkingDirectory=$repo
+Environment=PYTHONUNBUFFERED=1 TABLET_PIN=$TABLET_PIN
+ExecStart=$OPS_VENV/bin/python3 $repo/ops/tablet/tablet_host.py --puerto 8080
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  then systemctl daemon-reload; systemctl restart socialtech-tablet.service 2>/dev/null || true; fi
+  systemctl enable --now --quiet socialtech-tablet.service
 }
 
 symvers_hash() { sha256sum <"/lib/modules/$KVER/build/Module.symvers" | cut -d' ' -f1; }
@@ -490,6 +528,10 @@ run_checks() {
   fi
   if [[ $JETSON_CLOCKS == 1 ]]; then check "jetson-clocks enabled" systemctl is-enabled jetson-clocks.service; fi
   if [[ $TAILSCALE == 1 ]]; then check "tailscale logged in" tailscale status; fi
+  if [[ $TABLET == 1 ]]; then
+    check "venv-ops with websockets $WEBSOCKETS_VERSION (tablet server)" tablet_venv_ok
+    check "socialtech-tablet enabled and active" sh -c 'systemctl is-enabled socialtech-tablet.service && systemctl is-active socialtech-tablet.service'
+  fi
   check "no passwordless sudo (cloud-init rule)" test ! -f "$SUDO_NOPASSWD"
   check "power mode = MAXN" test "$(power_mode)" = "$(maxn_id)"
   if ((FAILS)); then warn "$FAILS check(s) failed"; else log "all checks passed"; fi
@@ -511,6 +553,7 @@ if [[ $MODE == apply ]]; then
   step_clocks
   step_sudo
   step_tailscale
+  step_tablet
   step_nvme_heartbeat   # last: a failed build or self-test dies, and must not skip the steps above (sudo hardening)
 fi
 run_checks

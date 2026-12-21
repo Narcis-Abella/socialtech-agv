@@ -9,6 +9,8 @@
 # rviz aid); the ROS node logs still persist in $RUN/log.
 # HEAVY_DDS=1 (default off): driver and FAST-LIO2 talk on loopback with 64 kB DDS datagrams (see heavy_env in nav_live.launch.py: not measured on the Nano yet).
 # LEVEL_CORRECTOR (default ON; LEVEL_CORRECTOR=0 turns it off): level_corrector registers FAST-LIO2's cloud against the map's 3D points every 2 s and planar_odom levels odom with it (src/localization/level_corrector/README.md). Off = the static level of the mapping run.
+# TABLET (default ON; TABLET=0 turns it off) runs socialtech_tablet's tablet_bridge, the robot side of the tablet (ops/tablet/tablet_host.py on the host talks to it on
+# 127.0.0.1:8765), and makes the stop gate between the collision monitor and the base stop the chair if the bridge goes silent mid-motion.
 # SUPERVISOR (default ON; SUPERVISOR=0 turns it off) runs gn_supervisor (src/localization/gn_supervisor): when gn_loc is lost, starved of scans, silent, or
 # drifts while parked, it cancels every Nav2 goal (never publishes a velocity), relocalizes with the robot's own FAST-LIO2 and the 3D prior MAP/prior/map.xyz
 # (made by ops/make_map.sh; built here, in seconds, for a map that has none), and publishes /initialpose only if gn_loc disagrees. It never re-sends a goal. State: /gn_supervisor/state.
@@ -22,7 +24,8 @@ source "$BRINGUP/flags.sh"
 source "$REPO/ops/image_revision.sh"
 LEVEL_CORRECTOR=${LEVEL_CORRECTOR-1}   # on by default: only an explicit LEVEL_CORRECTOR=0 (or off/false/no) turns it off
 SUPERVISOR=${SUPERVISOR-1}             # on by default, the same way
-normalize_flags NAV BASE SUPERVISOR PROD LEVEL_CORRECTOR HEAVY_DDS OVERLAY STALE_IMAGE_OK   # NAV=0 / BASE=0 / SUPERVISOR=0 / PROD=0 / LEVEL_CORRECTOR=0 mean off (a non-empty test used to arm Nav2, the Tracer base and the supervisor)
+TABLET=${TABLET-1}                     # on by default, the same way
+normalize_flags NAV BASE SUPERVISOR PROD LEVEL_CORRECTOR HEAVY_DDS OVERLAY STALE_IMAGE_OK TABLET   # NAV=0 / BASE=0 / SUPERVISOR=0 / PROD=0 / LEVEL_CORRECTOR=0 mean off (a non-empty test used to arm Nav2, the Tracer base and the supervisor)
 
 MAP_NAME=${1:?usage: [PEER=<laptop IP>] nav_live.sh MAP_NAME}
 MAP=${MAP_DIR:-$HOME/maps}/$MAP_NAME
@@ -94,6 +97,6 @@ if [[ -n ${OVERLAY:-} ]]; then   # socialtech_bringup and socialtech_nav of this
     source /tmp/ov/install/setup.bash && exec /tmp/ov/install/lib/socialtech_bringup/run_live')
 fi
 tty=(); [[ -t 0 ]] && tty=(-t)   # no terminal (a launcher script): docker refuses -t; SIGTERM to the docker client stops the stack as Ctrl-C does
-exec docker run --rm --init "${tty[@]}" --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -e ROS_LOG_DIR=/runs/log -e NAV="${NAV:-}" -e PROD="${PROD:-}" -e LEVEL_CORRECTOR="${LEVEL_CORRECTOR:-}" -e BASE="${BASE:-}" -e HEAVY_DDS="${HEAVY_DDS:-}" -e SUPERVISOR="${SUPERVISOR:-}" -e GYR_COV="${GYR_COV:-0.01}" -e FILTER_SIZE_MAP="${FILTER_SIZE_MAP:-}" -e POINT_FILTER_NUM="${POINT_FILTER_NUM:-}" \
+exec docker run --rm --init "${tty[@]}" --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -e ROS_LOG_DIR=/runs/log -e NAV="${NAV:-}" -e PROD="${PROD:-}" -e LEVEL_CORRECTOR="${LEVEL_CORRECTOR:-}" -e BASE="${BASE:-}" -e HEAVY_DDS="${HEAVY_DDS:-}" -e SUPERVISOR="${SUPERVISOR:-}" -e TABLET="${TABLET:-}" -e GYR_COV="${GYR_COV:-0.01}" -e FILTER_SIZE_MAP="${FILTER_SIZE_MAP:-}" -e POINT_FILTER_NUM="${POINT_FILTER_NUM:-}" \
   -e DDS_IFACE="$DDS_IFACE" -e PEER="$PEER" -e ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-53}" -e LIVOX_HOST_IP="$HOST_IP" -e LIVOX_LIDAR_IP="$LIDAR_IP" \
   -v "$MAP:/map:ro" -v "$RUN:/runs" "${ovl[@]}" -w /tmp "$IMAGE" "${run[@]}"

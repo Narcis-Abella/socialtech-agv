@@ -1,7 +1,7 @@
 #!/bin/bash
 # The container half of ops/nav_live.sh: the live stack of the robot (localization, and Nav2 with NAV=1), started by its absolute path (never `ros2 run`: a signal sent to it
 # would not reach this script, and the recorder below needs its SIGINT). The host half (ops/nav_live.sh) checks the board, the map and the flags, and passes them here as the
-# environment: NAV BASE PROD LEVEL_CORRECTOR HEAVY_DDS SUPERVISOR GYR_COV FILTER_SIZE_MAP POINT_FILTER_NUM DDS_IFACE PEER ROS_DOMAIN_ID LIVOX_HOST_IP LIVOX_LIDAR_IP, the map at /map,
+# environment: NAV BASE PROD LEVEL_CORRECTOR HEAVY_DDS SUPERVISOR TABLET GYR_COV FILTER_SIZE_MAP POINT_FILTER_NUM DDS_IFACE PEER ROS_DOMAIN_ID LIVOX_HOST_IP LIVOX_LIDAR_IP, the map at /map,
 # the run directory at /runs. /ros_env.sh was sourced by the entrypoint (a source here would put /opt/socialtech back in front of an overlay).
 set -eo pipefail
 HERE=$(cd "$(dirname "$(realpath "$0")")" && pwd)
@@ -9,7 +9,7 @@ SHARE=$(ros2 pkg prefix socialtech_bringup)/share/socialtech_bringup
 source "$HERE/flags.sh"
 source "$HERE/fastlio_config.sh"
 source /cyclone_uri.sh
-normalize_flags NAV BASE SUPERVISOR PROD LEVEL_CORRECTOR HEAVY_DDS
+normalize_flags NAV BASE SUPERVISOR PROD LEVEL_CORRECTOR HEAVY_DDS TABLET
 
 # the C++ of the image must be new enough for these launch files (OVERLAY=1 swaps only the Python, launch and config): the failures these catch run without an error
 grep -q lidar_level "$(ros2 pkg prefix planar_odom)/lib/planar_odom/planar_odom" && grep -q gn_loc/pose "$(ros2 pkg prefix gn_loc)/lib/gn_loc/gn_loc_node" || { echo "FAIL: planar_odom or gn_loc of the image predates these launch files (no lidar_level / gn_loc/pose): rebuild the image (ops/build_image.sh robot)" >&2; exit 1; }

@@ -70,5 +70,10 @@ sha=$(printf 'b%.0s' $(seq 40)); echo "$sha" > "$d/REVISION"      # a copy made 
 RUN=$d REPO=$d IMAGE=none SUPERVISOR= bash -euo pipefail -c "source $repo/ops/image_revision.sh; source $d/block.sh"
 grep -qx "checkout: $sha" "$d/provenance.txt" || { echo "FAIL: provenance.txt does not carry the REVISION of a copy without .git"; fail=1; }
 rm -r "$d"
+# TABLET (the tablet's bridge in the container and the stop gate's heartbeat check): on by default, normalised, forwarded, normalised again inside
+grep -qxF 'TABLET=${TABLET-1}                     # on by default, the same way' "$nl" || { echo "FAIL: TABLET is not on by default in nav_live.sh"; fail=1; }
+grep -q '^normalize_flags NAV BASE SUPERVISOR PROD LEVEL_CORRECTOR HEAVY_DDS OVERLAY STALE_IMAGE_OK TABLET' "$nl" || { echo "FAIL: nav_live.sh does not normalise TABLET"; fail=1; }
+grep -qE '^exec docker run .* -e TABLET="\$\{TABLET:-\}"' "$nl" || { echo "FAIL: the docker run does not forward TABLET"; fail=1; }
+grep -q '^normalize_flags NAV BASE SUPERVISOR PROD LEVEL_CORRECTOR HEAVY_DDS TABLET' "$rl" || { echo "FAIL: run_live does not normalise TABLET"; fail=1; }
 ((fail == 0)) && echo "ok"
 exit $fail

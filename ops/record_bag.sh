@@ -15,6 +15,14 @@ RMEM_WANT=67108864  # same limit as host/setup_host.sh
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 
 die() { echo "FAIL: $*" >&2; exit 1; }
+# VISTA=1 (default off): the tablet's live view while recording, FAST-LIO2 + socialtech_tablet's vista_mapeo in the container (ops/tablet starts recordings
+# with it). Off, nothing else changes. SENSOR_H (the IMU's height above the floor for that view): the newest map's in MAP_DIR, else 0.53.
+source "$REPO/src/bringup/socialtech_bringup/scripts/flags.sh"
+normalize_flags VISTA
+if [[ -n ${VISTA:-} && -z ${SENSOR_H:-} ]]; then
+  rep=$(ls -t "${MAP_DIR:-$HOME/maps}"/*/report.json 2>/dev/null | head -1 || true)
+  SENSOR_H=$([[ -n $rep ]] && python3 -c "import json,sys; print(float(json.load(open(sys.argv[1]))['sensor_height_m']))" "$rep" 2>/dev/null || echo 0.53)
+fi
 warn() { echo "WARN: $*" >&2; }
 udp_rcvbuf_errors() { awk '/^Udp:/ { if (!h) { for (i = 1; i <= NF; i++) if ($i == "RcvbufErrors") c = i; h = 1 } else print $c }' /proc/net/snmp; }
 
@@ -39,7 +47,7 @@ echo "recording $BAG_DIR/$NAME ${DURATION:+for ${DURATION}s }(Ctrl-C to stop)"
 rc=0
 docker run --rm --init -t --network host --user "$(id -u):$(id -g)" \
   -e HOME=/tmp -e ROS_LOG_DIR=/tmp/roslog -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST -e DDS_IFACE=lo \
-  -e NAME="$NAME" -e DURATION="${DURATION:-0}" -e STATIC_SECS="${STATIC_SECS:-5}" \
+  -e NAME="$NAME" -e DURATION="${DURATION:-0}" -e STATIC_SECS="${STATIC_SECS:-5}" -e VISTA="${VISTA:-}" -e SENSOR_H="${SENSOR_H:-}" \
   -v "$CFG:/cfg:ro" -v "$BAG_DIR:/bags" -w /tmp "$IMAGE" bash -c '
     set -m  # job control: background jobs keep default signals (else they inherit SIGINT ignored and nothing can stop the recorder)
     ros2 run livox_ros_driver2 livox_ros_driver2_node --ros-args -r __node:=livox_lidar_publisher \
@@ -53,6 +61,10 @@ docker run --rm --init -t --network host --user "$(id -u):$(id -g)" \
       timeout 10 ros2 topic echo --once --no-arr "$t" >/dev/null 2>&1 \
         || { echo "FAIL: no data on $t after 30 s (Livox powered? driver log follows)" >&2; tail -20 /tmp/driver.log >&2; kill $drv; exit 2; }
     done
+    if [ -n "$VISTA" ]; then   # the live view: best effort and below the driver and the recorder (nice); if it dies the recording goes on. Logs in /tmp of the container
+      ( source /opt/socialtech/lib/socialtech_bringup/fastlio_config.sh && fastlio_yaml /tmp/fastlio.yaml && exec nice -n 10 ros2 run fast_lio fastlio_mapping --ros-args --params-file /tmp/fastlio.yaml ) >/tmp/fastlio.log 2>&1 &
+      nice -n 10 python3 /opt/socialtech/lib/socialtech_tablet/vista_mapeo.py --ros-args -p altura_sensor:=$SENSOR_H >/tmp/vista.log 2>&1 &
+    fi
     # Background + stdin from /dev/null: with -t the recorder reads the keyboard and a background process group gets SIGTTIN (hang).
     ros2 bag record -s mcap -o /bags/"$NAME" --topics /livox/lidar /livox/imu </dev/null &
     rec=$!

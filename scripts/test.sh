@@ -11,4 +11,5 @@ docker/test_cyclone_uri.sh
 docker/test_robot_stage.sh
 src/bringup/socialtech_bringup/test/test_flags.sh
 src/bringup/socialtech_bringup/test/test_fastlio_check.sh
+ops/test_record_bag_vista.sh
 ops/test_image_revision.sh
