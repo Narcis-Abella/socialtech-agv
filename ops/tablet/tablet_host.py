@@ -31,6 +31,7 @@ import vista
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
+GIRO_S = 3.0      # s between two recalculations of the live view's turn (vista.giro, ~60 ms on the board)
 TIPOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json", ".ico": "image/x-icon"}
 
@@ -157,12 +158,20 @@ class App:
 
     async def _bucle(self):
         version, ultimo, t_ultimo, grabacion = self.tablet.version_mapas, None, 0.0, None
+        giro_t, giro_de, t_giro = None, None, 0.0
         while True:
             await self.tablet.tick()
             g = self.modos.estado["grabacion"] if self.modos.estado["modo"] == "grabar" else None
             if g and g["nombre"] != grabacion:          # a new recording: the live view starts empty
                 self.acumulado.vaciar()
             grabacion = g and g["nombre"]
+            if giro_t and giro_t.done():                # the turn that puts the walls straight, from a thread: never blocks the page
+                if not giro_t.exception() and giro_de == grabacion:
+                    self.acumulado.poner_giro(giro_t.result())
+                giro_t = None
+            if grabacion and not giro_t and time.monotonic() - t_giro >= GIRO_S:
+                t_giro, giro_de = time.monotonic(), grabacion
+                giro_t = asyncio.ensure_future(asyncio.to_thread(vista.giro, self.acumulado.muestra(), self.acumulado.giro))
             if self.tablet.version_mapas != version:
                 version = self.tablet.version_mapas
                 await self._difundir(self.tablet.mapas_msg())

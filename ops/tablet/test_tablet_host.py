@@ -174,6 +174,27 @@ def test_vista_se_reenvia(tmp_path):
     asyncio.run(run())
 
 
+def test_vista_se_endereza(tmp_path):
+    """The server works out the turn that puts the walls straight (vista.giro) in the background and sends it with the scans."""
+    from test_vista import rectangulo
+
+    async def run():
+        app, port = await arrancar(tmp_path)
+        await app.modos.grabar("Aula")
+        await asyncio.sleep(0.25)
+        app._vista(vista([list(c) for c in rectangulo(10, 6, 20)]))
+        async with connect(f"ws://127.0.0.1:{port}/ws") as ws:
+            for _ in range(30):
+                await asyncio.sleep(0.1)
+                if app.acumulado.giro:
+                    break
+            app._vista(vista([[100, 0]]))
+            v = await recibir(ws, "vista")
+            assert abs(v["giro"] + 20) < 0.5, v["giro"]
+        await app.cerrar()
+    asyncio.run(run())
+
+
 def test_nueva_grabacion_vacia(tmp_path):
     async def run():
         app, port = await arrancar(tmp_path)

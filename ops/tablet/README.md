@@ -44,8 +44,10 @@ Server to bridge: `{"orden": "ir_a", x, y, yaw}`, `cancelar`, `parar`, `soltar_p
 The live view while recording: `record_bag.sh` runs with `VISTA=1`, and `vista_mapeo` (`socialtech_tablet`, next to FAST-LIO2) speaks on the bridge's port,
 one line per scan: `{"tipo": "vista", t, pose: {x, y, yaw} | null, pared: [[x_cm, y_cm], …], suelo: [[x_cm, y_cm], …]}`, the 5 cm cells (lower-left corner)
 of the scan's walls (0.10-1.80 m, the band of the 2D map) and floor, in FAST-LIO2's world levelled with the still phase's IMU. The server passes each one on
-at once with `senal` (scans in the last second), and sends `{"tipo": "vista_todo", pared, suelo, camino}` (everything seen, a path point every 20 cm) to a
-tablet that connects mid-recording. A new recording starts empty. It is a preview: the map is `make_map.sh`'s, afterwards. `--simulado --demo` makes the
+at once with `senal` (scans in the last second) and `giro`, and sends `{"tipo": "vista_todo", pared, suelo, camino, giro}` (everything seen, a path point
+every 20 cm) to a tablet that connects mid-recording. `giro` (degrees, counterclockwise) turns the drawing so the walls are straight and the plan
+landscape, as `make_map.sh` will turn the map (`vista.giro`, every 3 s in a thread, from up to 1,500 wall cells; it keeps its quarter turn while the plan is
+about as tall as wide). A new recording starts empty. It is a preview: the map is `make_map.sh`'s, afterwards. `--simulado --demo` makes the
 same messages from a real run's trajectory, with rays cast over its plan.
 
 ## Tests
